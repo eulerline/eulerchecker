@@ -38,6 +38,14 @@ The commands come from `test_commands` in `.eulerline/eulerchecker.json`, read f
 
 Run it in a clean checkout of the head. The answer is the exit code (0 falsified, 3 not falsified, 65 cannot falsify) and one JSON document on standard output.
 
+## Releases
+
+`sh scripts/release.sh <version> <output-dir>` builds what a version offers into an empty directory: one program each for `linux/amd64`, `linux/arm64`, `darwin/amd64` and `darwin/arm64`, named `eulerchecker_<os>_<arch>`, and `checksums.txt` with the SHA-256 checksum of each. Windows is not supported: the program needs `sh`, process groups and `flock`.
+
+`--version` prints the version a program was built as, and `dev` for one built any other way. The same commit built with the same Go version gives the same checksums, so a published version can be rebuilt and compared; `go version <program>` shows which Go version built it.
+
+No version is published yet. The workflow that is to do it when a version tag is pushed is not in this repository yet.
+
 ## Verdicts
 
 | Verdict | Meaning |
