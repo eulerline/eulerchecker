@@ -1,6 +1,6 @@
 {
   "schema": "onboarding/v1",
-  "harness_release": "v0.82.0",
+  "harness_release": "v0.86.1",
   "governance": {
     "rung": "adopting",
     "chosen_by": "kjelltillstrand",
