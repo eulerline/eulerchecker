@@ -1,0 +1,14 @@
+{
+  "governance": "adopting",
+  "protected": [
+    ".github/**",
+    "docs/contract.md",
+    "forge.env",
+    "feedback.env",
+    ".claude/gate.json",
+    ".claude/onboarding.json"
+  ],
+  "verify_allowlist": [
+    "git diff --check \"$(git hash-object -t tree /dev/null)\" HEAD"
+  ]
+}
