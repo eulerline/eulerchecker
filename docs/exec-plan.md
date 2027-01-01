@@ -10,7 +10,7 @@ no issue, apart from repository setup.
 States: New, InDevelopment, Deployed, Released. A story marked `[New]` is ready
 for an agent.
 
-<!-- DEFERRED: AB#3 (M4, M6, M7) -->
+<!-- DEFERRED: AB#3 (M4, M6, M7, M8, M9, M10) -->
 
 ## Requirements
 
@@ -475,9 +475,34 @@ outside `.github/`) that another repository uses with one line.
 - If the action cannot establish that the label is newer than the push of the
   current head and the last change of the base branch, or that the person who
   applied it meets the rule above, the label does not count.
-- The action judges again when the change request is pointed at another base
+- The change request must be judged again when it is pointed at another base
   branch, not only when commits are pushed. A result for the old base says
-  nothing about the new one.
+  nothing about the new one. An action cannot start itself: the workflow that
+  uses it has to start it, in this repository and in every other. On GitHub
+  that workflow must name these types of the `pull_request` event:
+  - `opened` and `reopened`, for the first result and for a change request that
+    was closed in between;
+  - `synchronize`, for new commits pushed to the change request;
+  - `edited`, for a change request pointed at another base branch. It is also
+    raised when the title or the text is edited, and the action then judges
+    again as well;
+  - `labeled` and `unlabeled`, for a label applied or taken away.
+- The usage in `README.md` must show the workflow with all of these types, and
+  say why `edited` is there. A workflow that names no types gets only `opened`,
+  `synchronize` and `reopened`. Without `edited`, no new run starts when the
+  base branch is changed, and a green result for the old base stays on the same
+  head.
+- Known limit, which the usage must state too: some events start no run,
+  whatever the workflow names. The label is no longer valid, but the old result
+  can stay visible until the next run. On GitHub these are:
+  - a rewritten base branch, for which the `pull_request` event has no type;
+  - a change request pointed at another base, or a label taken away, by a
+    workflow with its own token;
+  - any of the events above while the change request has a merge conflict.
+
+  Whether GitHub starts a run when it changes the base by itself, after the old
+  base branch was deleted, is to be established when this story is built. If it
+  does not, that joins this list.
 - The action may read the platform it runs on: the base and head of the change
   request, who opened it, who pushed and authored its commits, when commits
   were pushed, when its base branch was changed or rewritten, who set a label
@@ -499,8 +524,7 @@ outside `.github/`) that another repository uses with one line.
   last change of the base branch cannot be established.
 - The workflow that uses the action in this repository lives under `.github/`:
   put its full text in the pull request description for the maintainer to
-  commit. It must also start the action when the base branch of a change
-  request is changed.
+  commit. It must name the same event types as the usage in `README.md`.
 
 Done when the issue's own test is shown: a change request whose new test does
 not depend on its change gets a red check that names the test. That needs the

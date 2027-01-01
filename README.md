@@ -48,12 +48,24 @@ Mutation testing makes many small edits across the code and asks whether any tes
 
 As a check in your platform's CI, so that the tests are judged from outside whoever wrote them. It can also be run from a terminal.
 
+The CI check is issue #3 and not built yet. A check cannot start itself: the workflow that uses it decides when it runs. On GitHub that workflow will need these triggers:
+
+```yaml
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled]
+```
+
+`synchronize` covers new commits, and `labeled` and `unlabeled` cover an exemption mark that is set or taken away. `edited` covers a change request pointed at another base branch. It is not among GitHub's default types. Without it no new run starts when the base changes, and a green result for the old base stays on the same head.
+
+Known limit: some events start no run, whatever the triggers. On GitHub these are a rewritten base branch, a base changed or a mark taken away by a workflow with its own token, and anything that happens while the change request has a merge conflict. An old result can then stay visible until the next run.
+
 ## Questions the contract answers
 
 The first three are settled in [docs/contract.md](docs/contract.md). The last is settled in part, and the rest of it is issue #3.
 
 - **Failing for the wrong reason.** Removing the implementation may break the build. That is a failure, but not evidence. A caller who gives a `--build-command` gets "cannot falsify" in that case; without one, the tool cannot tell the two apart. See [Failing for the wrong reason](docs/contract.md#failing-for-the-wrong-reason).
-- **Changes with no change in behaviour.** The tests of a refactor rightly pass without it. Such a change needs a declared exemption: a mark set by a person who may maintain the repository and who neither opened the change request nor pushed or authored any commit in it. A mark set by an app, a bot or a workflow token never counts, and a mark lapses when anyone pushes new commits or points the change request at another base branch. The tool takes the mark as a flag, on trust, and never reads the platform. Reading the mark there is the job of the CI check, which is issue #3 and not built yet. See [Exemptions](docs/contract.md#exemptions).
+- **Changes with no change in behaviour.** The tests of a refactor rightly pass without it. Such a change needs a declared exemption: a mark set by a person who may maintain the repository and who neither opened the change request nor pushed or authored any commit in it. A mark set by an app, a bot or a workflow token never counts, and a mark lapses when anyone pushes new commits, points the change request at another base branch, or rewrites the base branch so that the change starts from another commit. The tool takes the mark as a flag, on trust, and never reads the platform. Reading the mark there is the job of the CI check, which is issue #3 and not built yet. See [Exemptions](docs/contract.md#exemptions).
 - **What counts as implementation.** It is worked out from the change, not declared by the caller: every changed file that is not a test file. The patterns that say what a test file is are built in, or set on the protected base, and never read from the change. See [What counts as implementation](docs/contract.md#what-counts-as-implementation).
 - **Cost.** Each test command runs up to three times, so a check must be limited to the tests the change touches. Today the caller does that by choosing the test commands. For the CI check, the commands are to be defined on the protected base and only the tests the change touches judged. That is part of issue #3 and is not built yet.
 
