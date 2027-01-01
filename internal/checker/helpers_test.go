@@ -1,4 +1,4 @@
-package main
+package checker
 
 // The tests run the built program against small repositories made for each
 // case, and check what docs/contract.md promises: the verdict, the exit
@@ -28,7 +28,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	program = filepath.Join(dir, "eulerchecker")
-	if out, err := exec.Command("go", "build", "-o", program, ".").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-o", program, "github.com/eulerline/eulerchecker").CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "go build: %v\n%s", err, out)
 		os.Exit(1)
 	}

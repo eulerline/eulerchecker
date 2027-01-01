@@ -1,4 +1,4 @@
-package main
+package checker
 
 import (
 	"os"
@@ -12,6 +12,7 @@ import (
 
 const configFile = ".eulerline/eulerchecker.json"
 
+// @verifies REQ-6
 func TestTestPatternsFromTheBase(t *testing.T) {
 	r := newRepo(t)
 	r.write("greet.sh", "greet() { echo hi; }\n")
@@ -32,6 +33,7 @@ func TestTestPatternsFromTheBase(t *testing.T) {
 	r.assertUntouched(before)
 }
 
+// @verifies REQ-6
 func TestConfigurationErrorsAreUsageErrors(t *testing.T) {
 	for _, content := range []string{
 		`{"test_pattern": ["x"]}`,
@@ -54,6 +56,7 @@ func TestConfigurationErrorsAreUsageErrors(t *testing.T) {
 	}
 }
 
+// @verifies REQ-7
 func TestDeclaredExemptions(t *testing.T) {
 	r, base, head := greetRepo(t)
 	before := r.state()
@@ -80,6 +83,7 @@ func TestDeclaredExemptions(t *testing.T) {
 	r.assertUntouched(before)
 }
 
+// @verifies REQ-7
 func TestExemptPaths(t *testing.T) {
 	r := newRepo(t)
 	r.write("greet.sh", "greet() { echo hi; }\n")
@@ -103,6 +107,7 @@ func TestExemptPaths(t *testing.T) {
 		expect(t, 65, "cannot_falsify:no_implementation_in_change")
 }
 
+// @verifies REQ-3
 func TestBuildCommand(t *testing.T) {
 	r, base, head := greetRepo(t)
 	before := r.state()
@@ -196,6 +201,7 @@ func killedRepo(t *testing.T) (r *repo, base, head string, before map[string]str
 	return r, base, head, before
 }
 
+// @verifies REQ-4
 func TestNextRunRecoversFromAKilledRun(t *testing.T) {
 	r, base, head, before := killedRepo(t)
 	res := r.check("--base", base, "--head", head, "--test-command", "sh greet_test.sh")
@@ -206,6 +212,7 @@ func TestNextRunRecoversFromAKilledRun(t *testing.T) {
 	r.assertUntouched(before)
 }
 
+// @verifies REQ-4
 func TestRecoveryLeavesAChangedFileAlone(t *testing.T) {
 	r, base, head, before := killedRepo(t)
 	r.write("greet.sh", "my own edit\n")
@@ -236,6 +243,7 @@ func TestRecoveryLeavesAChangedFileAlone(t *testing.T) {
 	r.assertUntouched(before)
 }
 
+// @verifies REQ-4
 func TestRunKilledBeforeTheSwapLeavesNothingToRecover(t *testing.T) {
 	r, base, head := greetRepo(t)
 	before := r.state()

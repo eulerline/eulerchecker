@@ -3,47 +3,11 @@
 package main
 
 import (
-	"fmt"
-	"io"
 	"os"
-)
 
-// version is the tool's version, as printed by --version and in every
-// document.
-var version = "0.1.0"
-
-// Exit codes. They follow the shared conventions; see docs/contract.md.
-const (
-	exitPositive      = 0
-	exitNegative      = 3
-	exitUsage         = 64
-	exitIndeterminate = 65
-	exitInternal      = 70
-	exitTemporary     = 75
+	"github.com/eulerline/eulerchecker/internal/checker"
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
-}
-
-func run(args []string, stdout, stderr io.Writer) int {
-	opts, mode, err := parseArgs(args)
-	if err != nil {
-		fmt.Fprintf(stderr, "eulerchecker: %v\n%s", err, usageText)
-		return exitUsage
-	}
-	switch mode {
-	case modeHelp:
-		if _, err := io.WriteString(stdout, helpText); err != nil {
-			return exitInternal
-		}
-		return exitPositive
-	case modeVersion:
-		if _, err := fmt.Fprintln(stdout, version); err != nil {
-			return exitInternal
-		}
-		return exitPositive
-	}
-	c := &checker{opts: opts, stderr: stderr}
-	return c.run(stdout)
+	os.Exit(checker.Run(os.Args[1:], os.Stdout, os.Stderr))
 }

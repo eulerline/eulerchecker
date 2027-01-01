@@ -1,0 +1,40 @@
+{
+  "component": "eulerchecker",
+  "test_roots": [
+    "internal"
+  ],
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "A test that depends on the change is reported as falsified"
+    },
+    {
+      "id": "REQ-2",
+      "title": "A test that passes without the change is reported as not falsified"
+    },
+    {
+      "id": "REQ-3",
+      "title": "A run that cannot answer the question is never a pass"
+    },
+    {
+      "id": "REQ-4",
+      "title": "The working tree is left as it was found"
+    },
+    {
+      "id": "REQ-5",
+      "title": "Nothing outside the files of the change is put at risk"
+    },
+    {
+      "id": "REQ-6",
+      "title": "A change cannot reconfigure the tool that judges it"
+    },
+    {
+      "id": "REQ-7",
+      "title": "An exemption is declared, never assumed"
+    },
+    {
+      "id": "REQ-8",
+      "title": "A caller can act on the exit code and one document alone"
+    }
+  ]
+}

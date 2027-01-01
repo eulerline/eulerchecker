@@ -1,7 +1,8 @@
-package main
+package checker
 
 import "testing"
 
+// @verifies REQ-6
 func TestDefaultTestPatterns(t *testing.T) {
 	patterns := parsePatterns(defaultTestPatterns)
 	cases := map[string]bool{
@@ -33,6 +34,7 @@ func TestDefaultTestPatterns(t *testing.T) {
 	}
 }
 
+// @verifies REQ-6
 func TestPatternSyntax(t *testing.T) {
 	cases := []struct {
 		patterns []string
