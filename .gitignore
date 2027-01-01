@@ -2,3 +2,6 @@
 .claude/wi-context.json
 .claude/.cc-writes/
 .claude/settings.local.json
+
+# The built program.
+/eulerchecker
