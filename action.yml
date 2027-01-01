@@ -1,0 +1,31 @@
+name: Eulerchecker
+description: Checks that the tests a change request touches really depend on its change.
+
+# Usage, the workflow it needs and the known limits: README.md, "Where it runs".
+
+inputs:
+  version:
+    description: The exact published version to run, without the "v", for example 1.2.3.
+    required: true
+  no-behaviour-change-label:
+    description: The label that marks a change as altering no behaviour. Empty turns this exemption off.
+    default: no behaviour change
+  tests-only-label:
+    description: The label that marks a change as adding tests for existing behaviour. Empty turns this exemption off.
+    default: tests only
+  token:
+    description: The token that reads the change request. It needs to read contents and pull requests, and writes nothing.
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    # The inputs reach the script as environment variables, so that nothing in
+    # them is run.
+    - shell: sh
+      run: sh "$GITHUB_ACTION_PATH/action/check.sh"
+      env:
+        EULERCHECKER_VERSION: ${{ inputs.version }}
+        EULERCHECKER_NO_BEHAVIOUR_CHANGE_LABEL: ${{ inputs.no-behaviour-change-label }}
+        EULERCHECKER_TESTS_ONLY_LABEL: ${{ inputs.tests-only-label }}
+        GITHUB_TOKEN: ${{ inputs.token }}

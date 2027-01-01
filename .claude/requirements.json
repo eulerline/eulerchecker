@@ -43,6 +43,14 @@
     {
       "id": "REQ-10",
       "title": "A published version shall be verified before it runs"
+    },
+    {
+      "id": "REQ-11",
+      "title": "A change request shall show one check result that follows the verdict"
+    },
+    {
+      "id": "REQ-12",
+      "title": "An exemption shall count only when a maintainer who is not an author of the change marked it"
     }
   ]
 }

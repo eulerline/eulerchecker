@@ -2,7 +2,7 @@
 
 Checks that a test really depends on the change it claims to prove.
 
-> **Status: early.** The tool does what [docs/contract.md](docs/contract.md) says, from a terminal. It has not been tried on a real repository yet, and it does not run as a CI check yet. The open issues are the plan.
+> **Status: early.** The tool does what [docs/contract.md](docs/contract.md) says, from a terminal. It can run as a check on a GitHub pull request, see [Where it runs](#where-it-runs), but it has not been tried as a required check on a real repository yet. The open issues are the plan.
 
 ## The problem
 
@@ -64,33 +64,82 @@ Mutation testing makes many small edits across the code and asks whether any tes
 
 As a check in your platform's CI, so that the tests are judged from outside whoever wrote them. That holds only if the change cannot also alter the workflow that runs the check, and a result holds only for the base it was judged against; see the first two known limits below. It can also be run from a terminal.
 
-The CI check is issue #3 and not built yet. A check cannot start itself: the workflow that uses it decides when it runs. On GitHub that workflow will need these triggers:
+### On GitHub
+
+This repository is an action. A workflow in the repository to be checked uses it:
 
 ```yaml
+name: eulerchecker
 on:
   pull_request:
     types: [opened, reopened, synchronize, edited, labeled, unlabeled]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  eulerchecker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # Set up here what the tests need to run.
+      - uses: eulerline/eulerchecker@<commit of a published version>
+        with:
+          version: <that version, without the "v">
 ```
 
-`synchronize` covers new commits, and `labeled` and `unlabeled` cover an exemption mark that is set or taken away. `edited` covers a change request pointed at another base branch. It is not among GitHub's default types. Without it no new run starts when the base changes, and a green result for the old base stays on the same head.
+Version `0.1.0-rc.1` was published before the action existed. Its program can be named as `version`, but the action has to come from a later commit.
 
-Known limits:
+Name both the action and `version` exactly. The commit fixes the script, and `version` fixes the program. The checksum comes from the same release as the program. It shows that the program is the one the release offers, not that nobody has replaced both.
+
+The base branch must be protected, and its `.eulerline/eulerchecker.json` must say how tests are run; see [The tests a change touches](docs/contract.md#the-tests-a-change-touches). A change that touches no test is red unless it is exempt.
+
+**The triggers.** All six types are needed. `opened` and `reopened` give the first result, and `synchronize` covers new commits. `labeled` and `unlabeled` cover an exemption mark that is set or taken away. `edited` covers a change request pointed at another base branch, and is also raised when only the title or the text is edited. A workflow that names no types gets only `opened`, `synchronize` and `reopened`. Without `edited` no new run starts when the base changes, and a green result for the old base stays on the same head.
+
+**The result.** The job is the one check. It is green when every test is falsified or the change is exempt, and red for everything else. The job summary names each test with its verdict and reason, and the base they were judged against. The check is also red, without a verdict, when:
+
+- the program does not match its published checksum, or cannot be fetched;
+- the current base or head of the change request cannot be read, or is not the one the run was started for. The base differs when it is another branch, or when the change now starts from another commit. New commits on the base that leave that commit as it was are not a difference;
+- the checkout does not hold the head itself with its full history, or the change starts from more than one commit of the base;
+- the base branch is not protected, or GitHub does not say whether it is. A change request stacked on an unprotected branch stays red until it is pointed at a protected one.
+
+**Exemption marks.** A mark is a label: `no behaviour change` or `tests only`. The inputs `no-behaviour-change-label` and `tests-only-label` name other ones, and an empty one turns that exemption off. The label counts only when GitHub's own record shows all of this:
+
+- It is on the change request now, and a person applied it, not an app, a bot or a workflow token.
+- That person has the `maintain` or `admin` role. A custom role does not count unless GitHub reports it as `admin`.
+- They neither opened the change request nor pushed or authored any commit in it.
+- No push to the head came at the same moment or later, and neither did a change or a rewrite of the base branch. The change still starts from the same commit.
+
+If any of this cannot be established, the tests are judged as if there were no label, and the summary says why. That happens when a commit has an author who is not known to GitHub by their email address, when a change request has more than 250 commits, and when the pushes to a fork cannot be read. Three things the record does not show: a co-author named only in a commit message, a script that uses a maintainer's personal token, and who pushed a commit to another branch before it came to this one. Whether renaming a label passes an old mark on to the new name has not been established.
+
+### Known limits
 
 - **A change can edit the workflow that judges it.** For the `pull_request` event GitHub runs the workflow file as the change has it, and that file decides whether the check runs, in which version and with which inputs. A change request could drop the checking step and keep the job's name, or name an unrelated label as the exemption mark, and show green. The check cannot prevent this, so whoever uses it must protect the workflow file: for example with a required code owner review of `.github/`, with approvals dismissed when new commits are pushed. Without the dismissal GitHub keeps an approval when commits are pushed after it, and the workflow file can change unreviewed. A required workflow that is enforced from outside the change protects the file too, but GitHub starts one only on `opened`, `synchronize` and `reopened`, whatever types it names. It does not judge again when the base or a mark changes, so an old green result can stay. `pull_request_target` is not the remedy. It runs in the context of the base repository's default branch, so the change cannot alter the workflow file, but judging the change there would run its code with that repository's privileges.
-- **Change requests with the same head commit share their results.** On GitHub a check result belongs to the head commit, not to one change request, and a required check goes by the latest run of a workflow. A red result for one base may therefore be replaced by a later green one that a second change request from the same head earned against another base. The check is to fail when the current base branch is not protected, so that a throwaway branch cannot serve as that base. That does not cover a second base that is protected too, or one that brings a workflow file without the check. How far GitHub lets such a result count is to be established in issue #3. Until then, look for other change requests with the same head before relying on a green result.
+- **The tests are code of the change.** They run on the same machine and as the same user as the check. The check hands them neither its token nor the files that steer the workflow, but it cannot stop code that sets out to tamper with it. Give the job read permissions only and no secrets, and review the tests.
+- **Change requests with the same head commit share their results.** On GitHub a check result belongs to the head commit, not to one change request, and a result proves something only about the base it was judged against. GitHub's documentation says that a required check [must pass on the latest commit](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks) and that only the latest check suite of each workflow is evaluated. It names no exception for a run that another change request started. So a red result for one base may be replaced by a later green one that a second change request from the same head earned against another base. **Still open:** whether GitHub really accepts that. Until it is known, look for other change requests with the same head before relying on a green result.
+  - The check is red on an unprotected base, so a throwaway branch cannot serve as the second base where the check runs. That does not help when the second base is protected too.
+  - The second base can bring its own workflow file. GitHub [takes the file from the commit of the event](https://docs.github.com/en/actions/concepts/workflows-and-actions/workflows), and for `pull_request` that is [the merge of the change and its base](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request). If the change leaves the file alone, the merge has it as the second base does, possibly without the checking step. Protecting the file on the first base does not reach that.
+- **"Protected" does not mean that nobody can push.** GitHub's API was seen to report a branch as protected for classic rules and for rulesets alike, without saying what they allow. A classic rule [by default only stops force pushes and deletion](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches), and does not bind administrators. The action sees only whether the branch is protected. The full settings take [a permission for administration](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps) that a workflow's token cannot be given. So whoever uses the check must set the rule up: changes only through a pull request with review, with no exceptions.
+- **Merge queues are not supported.** The action judges one change request and is red on any event other than `pull_request`, `merge_group` included.
 - **Some events start no run, whatever the triggers.** On GitHub these are a rewritten base branch, a base changed or a mark taken away by a workflow with its own token, and anything that happens while the change request has a merge conflict. An old result can then stay visible until a run reads the current state from the platform.
-- **Repeating an old run is no way to judge a changed base.** On GitHub a re-run uses the same commit and ref as the run it repeats. The check is therefore to read the current base, head and labels from the platform, and to fail when the base or the head is not the one it was started for. It then takes a new event, not another re-run, to get a fresh result.
+  - **Still open:** whether a run starts when GitHub changes the base by itself. It does so for open change requests when [their base branch is deleted after it was merged](https://docs.github.com/en/pull-requests/how-tos/commit-changes/managing-branches-within-your-repository). Until it is known, treat it as an event that starts no run. A mark set before it lapses in any case.
+  - **Still open:** which new event carries the current base after the base branch was rewritten. GitHub's API was seen to report the new base on change requests after such a rewrite, which suggests that any of the types above does. If one does not, the check is red, not wrong. A new commit is then the safest event.
+- **Repeating an old run is no way to judge a changed base.** On GitHub a re-run [uses the same commit and ref](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) as the run it repeats. The check reads the current base, head and labels from the platform, and is red when the base or the head is not the one it was started for. It then takes a new event, not another re-run, to get a fresh result.
+- **A later run replaces an earlier one.** When one head has a green run and a later one that failed, for the same base, the later one counts, because [only the latest check suite of each workflow is evaluated](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks). **Still open:** whether repeating an older run makes its result the latest.
 
 <!-- DEFERRED: AB#3 (STORY-3 review: R2, N3; STORY-4 review: M4) -->
 
 ## Questions the contract answers
 
-The first three are settled in [docs/contract.md](docs/contract.md). The last is settled in part, and the rest of it is issue #3.
+They are settled in [docs/contract.md](docs/contract.md), the cost in part: how long the check takes on a real repository is not known yet.
 
 - **Failing for the wrong reason.** Removing the implementation may break the build. That is a failure, but not evidence. A caller who gives a `--build-command` gets "cannot falsify" in that case; without one, the tool cannot tell the two apart. See [Failing for the wrong reason](docs/contract.md#failing-for-the-wrong-reason).
-- **Changes with no change in behaviour.** The tests of a refactor rightly pass without it. Such a change needs a declared exemption: a mark set by a person who may maintain the repository and who neither opened the change request nor pushed or authored any commit in it. A mark set by an app, a bot or a workflow token never counts, and a mark lapses when anyone pushes new commits, points the change request at another base branch, or rewrites the base branch so that the change starts from another commit. The tool takes the mark as a flag, on trust, and never reads the platform. Reading the mark there is the job of the CI check, which is issue #3 and not built yet. Which label counts as the mark is set in the workflow file, so the first known limit under [Where it runs](#where-it-runs) applies. See [Exemptions](docs/contract.md#exemptions).
+- **Changes with no change in behaviour.** The tests of a refactor rightly pass without it. Such a change needs a declared exemption: a mark set by a person who may maintain the repository and who neither opened the change request nor pushed or authored any commit in it. A mark set by an app, a bot or a workflow token never counts, and a mark lapses when anyone pushes new commits, points the change request at another base branch, or rewrites the base branch so that the change starts from another commit. The tool takes the mark as a flag, on trust, and never reads the platform. Reading the mark there is the job of the action; see [On GitHub](#on-github). Which label counts as the mark is set in the workflow file, so the first known limit under [Where it runs](#where-it-runs) applies. See [Exemptions](docs/contract.md#exemptions).
 - **What counts as implementation.** It is worked out from the change, not declared by the caller: every changed file that is not a test file. The patterns that say what a test file is are built in, or set on the protected base, and never read from the change. See [What counts as implementation](docs/contract.md#what-counts-as-implementation).
-- **Cost.** Each test command runs up to three times, so a check must be limited to the tests the change touches. The caller does that by choosing the test commands, or with `--changed-tests`, which gives a verdict only to the test files the change touches, with commands defined on the base. Such a command may run other tests too, and they then count towards the verdict; see the known limits under [The tests a change touches](docs/contract.md#the-tests-a-change-touches). The CI check that is to use it is issue #3 and not built yet.
+- **Cost.** Each test command runs up to three times, so a check must be limited to the tests the change touches. The caller does that by choosing the test commands, or with `--changed-tests`, which gives a verdict only to the test files the change touches, with commands defined on the base. Such a command may run other tests too, and they then count towards the verdict; see the known limits under [The tests a change touches](docs/contract.md#the-tests-a-change-touches). The action uses `--changed-tests`.
 
 ## Not goals
 
