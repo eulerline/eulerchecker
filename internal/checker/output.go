@@ -185,8 +185,9 @@ func (d *document) summarise(ended string) int {
 	switch {
 	case missing != "" && ended != "":
 		// The cause comes first: adding the missing command would not have
-		// given this run an answer.
-		d.Reason = sentences[ended] + " " + missing
+		// given this run an answer. Both make one sentence.
+		d.Reason = strings.TrimSuffix(sentences[ended], ".") + "; " +
+			strings.ToLower(missing[:1]) + missing[1:]
 	case missing != "":
 		d.Reason = missing
 	case total == 1 || d.Result == exempt || (count[d.Result] == total && same && d.Result != falsified):

@@ -179,8 +179,9 @@ Two things end as `cannot_falsify`, never as a pass:
   The other tests are still judged, the result as a whole is `cannot_falsify`,
   and the `reason` of the document names every such test, in quotes. When the
   run stopped for another cause, for example `worktree_dirty`, `build_failed`
-  or `restore_failed`, `reason` gives that cause first and then names the tests
-  without a command in the same way.
+  or `restore_failed`, `reason` gives that cause first and then, after a
+  semicolon in the same sentence, names the tests without a command in the same
+  way.
 
 An exemption comes before both. See [Exemptions](#exemptions).
 
@@ -310,7 +311,8 @@ differ with `--changed-tests`:
 
 - A test without a command keeps `no_command_for_test`, unless the reason is
   `restore_failed`. In both cases the `reason` of the document gives the cause
-  the run stopped for, and then names every test without a command.
+  the run stopped for, and then, in the same sentence, names every test without
+  a command.
 - When there is no test to list, because the change touches none or the run
   stopped before working them out, `tests` is empty and the reason code is in
   `data.reason_code`. The result is then `cannot_falsify` or `exempt`, never
