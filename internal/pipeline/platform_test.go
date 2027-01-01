@@ -1,0 +1,271 @@
+package pipeline_test
+
+// The platform is a double: a local server that holds one change request and
+// its own record of who did what to it, and offers the published versions
+// where GitHub offers release assets. Nothing here reaches the network.
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const (
+	repository  = "example/project"
+	number      = 7
+	releaseRoot = "/eulerline/eulerchecker/releases/download/"
+)
+
+type user struct {
+	Login string `json:"login"`
+	ID    int    `json:"id"`
+	Type  string `json:"type"`
+}
+
+var (
+	author     = user{"author", 1, "User"}
+	maintainer = user{"maintainer", 2, "User"}
+	triager    = user{"triager", 3, "User"}
+	bot        = user{"helper[bot]", 4, "Bot"}
+	workflow   = user{"github-actions[bot]", 5, "Bot"}
+)
+
+// permissions is what each may do with the repository: the coarse permission
+// and the role. The Author may maintain it too, so that the Author's mark is
+// refused for being the Author's and for nothing else. The same holds for the
+// bots.
+var permissions = map[string][2]string{
+	author.Login:     {"admin", "admin"},
+	maintainer.Login: {"admin", "admin"},
+	triager.Login:    {"read", "triage"},
+	bot.Login:        {"admin", "admin"},
+	workflow.Login:   {"admin", "admin"},
+}
+
+// start is when the change request was opened. What happens later is dated
+// by the platform, one minute apart.
+var start = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+// record is one thing the platform saw happen to the change request.
+type record struct {
+	kind          string // "pushed", "labeled" or "base_ref_changed"
+	actor         user
+	at            time.Time
+	label         string
+	app           bool // done through an app
+	before, after string
+	forced        bool
+}
+
+type commit struct {
+	sha               string
+	author, committer user
+	message           string
+	authored          time.Time // what the commit says, set by whoever made it
+}
+
+type platform struct {
+	mu      sync.Mutex
+	server  *httptest.Server
+	title   string
+	body    string
+	headRef string
+	headSHA string
+	baseRef string
+	baseSHA string
+	labels  []string
+	commits []commit
+	records []record
+	// releases holds the assets of each published version, by tag.
+	releases map[string]map[string][]byte
+	// checksWritten lists the requests that would add a check or a status
+	// beside the one the pipeline's own run shows.
+	checksWritten []string
+}
+
+func newPlatform(t *testing.T) *platform {
+	t.Helper()
+	p := &platform{
+		title:    "A change",
+		headRef:  "feature",
+		baseRef:  "main",
+		releases: map[string]map[string][]byte{},
+	}
+	p.server = httptest.NewServer(p)
+	t.Cleanup(p.server.Close)
+	return p
+}
+
+func (p *platform) next() time.Time {
+	return start.Add(time.Duration(len(p.records)+1) * time.Minute)
+}
+
+func (p *platform) pushed(by user, before, after string) {
+	p.records = append(p.records, record{kind: "pushed", actor: by, at: p.next(), before: before, after: after})
+	p.headSHA = after
+}
+
+// marked records that the label was set on the change request.
+func (p *platform) marked(by user, label string, throughApp bool) {
+	p.labels = append(p.labels, label)
+	p.records = append(p.records, record{kind: "labeled", actor: by, at: p.next(), label: label, app: throughApp})
+}
+
+func (p *platform) baseChanged(by user, ref, sha string) {
+	p.records = append(p.records, record{kind: "base_ref_changed", actor: by, at: p.next()})
+	p.baseRef, p.baseSHA = ref, sha
+}
+
+func (p *platform) pullRequest() map[string]any {
+	labels := []map[string]any{}
+	for _, name := range p.labels {
+		labels = append(labels, map[string]any{"name": name})
+	}
+	repo := map[string]any{"full_name": repository, "default_branch": "main"}
+	return map[string]any{
+		"number":     number,
+		"state":      "open",
+		"title":      p.title,
+		"body":       p.body,
+		"user":       author,
+		"labels":     labels,
+		"commits":    len(p.commits),
+		"created_at": start,
+		"head":       map[string]any{"ref": p.headRef, "sha": p.headSHA, "repo": repo},
+		"base":       map[string]any{"ref": p.baseRef, "sha": p.baseSHA, "repo": repo},
+	}
+}
+
+// events is the platform's record of the change request, as the issue events
+// and the timeline give it. The timeline also lists the commits, which carry
+// only their own dates.
+func (p *platform) events(timeline bool) []map[string]any {
+	list := []map[string]any{}
+	if timeline {
+		for _, c := range p.commits {
+			list = append(list, map[string]any{
+				"event":     "committed",
+				"sha":       c.sha,
+				"message":   c.message,
+				"author":    map[string]any{"date": c.authored},
+				"committer": map[string]any{"date": c.authored},
+			})
+		}
+	}
+	for i, r := range p.records {
+		if r.kind == "pushed" {
+			if r.forced {
+				list = append(list, map[string]any{"id": i + 1, "event": "head_ref_force_pushed", "actor": r.actor, "created_at": r.at})
+			}
+			continue
+		}
+		e := map[string]any{"id": i + 1, "event": r.kind, "actor": r.actor, "created_at": r.at, "performed_via_github_app": nil}
+		if r.kind == "labeled" {
+			e["label"] = map[string]any{"name": r.label}
+		}
+		if r.app {
+			e["performed_via_github_app"] = map[string]any{"id": 99, "slug": "helper"}
+		}
+		list = append(list, e)
+	}
+	return list
+}
+
+// pushes is the platform's record of the pushes to the head branch, newest
+// first, with the runs it started for them.
+func (p *platform) pushes() (activity, runs []map[string]any) {
+	activity, runs = []map[string]any{}, []map[string]any{}
+	for i := len(p.records) - 1; i >= 0; i-- {
+		r := p.records[i]
+		if r.kind != "pushed" {
+			continue
+		}
+		activity = append(activity, map[string]any{
+			"id": i + 1, "ref": "refs/heads/" + p.headRef, "before": r.before, "after": r.after,
+			"activity_type": "push", "actor": r.actor, "timestamp": r.at,
+		})
+		runs = append(runs, map[string]any{
+			"id": i + 1, "event": "pull_request", "head_sha": r.after, "head_branch": p.headRef,
+			"created_at": r.at, "actor": r.actor, "triggering_actor": r.actor,
+		})
+	}
+	return activity, runs
+}
+
+func (p *platform) commitList() []map[string]any {
+	list := []map[string]any{}
+	for _, c := range p.commits {
+		who := func(u user) map[string]any {
+			return map[string]any{"name": u.Login, "email": u.Login + "@example.invalid", "date": c.authored}
+		}
+		list = append(list, map[string]any{
+			"sha": c.sha, "author": c.author, "committer": c.committer,
+			"commit": map[string]any{"message": c.message, "author": who(c.author), "committer": who(c.committer)},
+		})
+	}
+	return list
+}
+
+func (p *platform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	path := r.URL.Path
+	if asset, ok := strings.CutPrefix(path, releaseRoot); ok {
+		tag, name, _ := strings.Cut(asset, "/")
+		if content, ok := p.releases[tag][name]; ok {
+			w.Write(content)
+			return
+		}
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet && (strings.Contains(path, "/check-runs") || strings.Contains(path, "/statuses")) {
+		p.checksWritten = append(p.checksWritten, r.Method+" "+path)
+		w.WriteHeader(http.StatusCreated)
+		w.Write([]byte("{}"))
+		return
+	}
+	rest, ok := strings.CutPrefix(path, "/repos/"+repository+"/")
+	if !ok || r.Method != http.MethodGet {
+		http.NotFound(w, r)
+		return
+	}
+	pull, issue := "pulls/7", "issues/7"
+	activity, runs := p.pushes()
+	var answer any
+	switch {
+	case rest == pull:
+		answer = p.pullRequest()
+	case rest == pull+"/commits":
+		answer = p.commitList()
+	case rest == issue:
+		pr := p.pullRequest()
+		answer = map[string]any{"number": number, "user": author, "labels": pr["labels"], "title": p.title, "body": p.body}
+	case rest == issue+"/labels":
+		answer = p.pullRequest()["labels"]
+	case rest == issue+"/events":
+		answer = p.events(false)
+	case rest == issue+"/timeline":
+		answer = p.events(true)
+	case rest == "activity":
+		answer = activity
+	case rest == "actions/runs":
+		answer = map[string]any{"total_count": len(runs), "workflow_runs": runs}
+	case strings.HasPrefix(rest, "collaborators/") && strings.HasSuffix(rest, "/permission"):
+		login := strings.TrimSuffix(strings.TrimPrefix(rest, "collaborators/"), "/permission")
+		may, known := permissions[login]
+		if !known {
+			may = [2]string{"read", "read"}
+		}
+		answer = map[string]any{"permission": may[0], "role_name": may[1], "user": map[string]any{"login": login}}
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(answer)
+}
