@@ -1,7 +1,6 @@
 # Contract
 
-> **Status: draft for issue #1.** Nothing here is built yet. Decisions this
-> draft makes that the issue left open are marked **Decision**.
+> **Status:** nothing here is built yet.
 
 What a caller can rely on, from this page alone. It follows the shared
 [conventions](https://github.com/eulerline/design/blob/main/conventions.md)
@@ -49,12 +48,12 @@ order given. The tool never asks a question on the terminal.
 `--help` and `--version` are accepted only on their own. Beside any other flag
 they are a usage error, so that exit code 0 can never be read as a verdict.
 
-**Decision: the implementation files are not declared by the caller.** There is
+**The implementation files are not declared by the caller.** There is
 no flag for it. The next section says why.
 
 ## What counts as implementation
 
-**Decision: it is worked out from the change.** The implementation is every
+**It is worked out from the change.** The implementation is every
 file that differs between base and head and is not a test file. A caller who
 could name the files could also leave one out, and in CI nobody is present to
 name them.
@@ -147,7 +146,7 @@ this closed list:
 `failed_without_change` and `passed_without_change`. The reason codes of
 `exempt` are listed under [Exemptions](#exemptions).
 
-**Decision: a test is run at head before the swap, and again after the restore
+**A test is run at head before the swap, and again after the restore
 if it failed in between.** A test that already fails with the change in place,
 or that cannot be run twice, would fail without the change and be called
 `falsified` while proving nothing. This costs up to two more runs of each test
@@ -229,7 +228,7 @@ themselves.
 
 `--exempt` with any other value is a usage error.
 
-**Decision: a change with no implementation files is not exempt on its own.**
+**A change with no implementation files is not exempt on its own.**
 It is `cannot_falsify` with `no_implementation_in_change` unless it is declared
 `tests-only`. Otherwise a pattern that wrongly takes the implementation for
 tests would turn every change into a pass.
@@ -341,7 +340,7 @@ that finds no readable document after 0, 3 or 65 treats the run as
   turn is held by the running process and ends with it, so a killed run never
   leaves a worktree locked.
 
-**Decision: modification times are not kept.** A restored file gets the time
+**Modification times are not kept.** A restored file gets the time
 of the restore. Build tools that compare times would otherwise keep what they
 built from the swapped files and treat it as current.
 
