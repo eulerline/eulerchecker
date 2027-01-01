@@ -222,7 +222,9 @@ Scenario: A run that reaches no answer is not a pass
 #### Context
 The tests of a refactor rightly pass without it, so such a change needs an
 exemption. An exemption the author could give themselves would be a way past
-the check. Actors: the Author, another Maintainer, the Pipeline.
+the check. A mark that outlived new commits would exempt work that nobody had
+looked at, so it lapses when they are pushed and has to be set again. Actors:
+the Author, another Maintainer, the Pipeline.
 
 #### Behavior
 ```gherkin
@@ -242,6 +244,12 @@ Scenario: The Author's own mark does not count
   When the Pipeline judges the change request
   Then the tests shall be judged as if there were no mark
 
+Scenario: A mark lapses when new commits are pushed
+  Given another Maintainer has marked the change request as exempt
+    And the Author has pushed new commits since the mark was set
+  When the Pipeline judges the change request
+  Then the tests shall be judged as if there were no mark
+
 Scenario: Who marked the change is read from the platform
   Given text or files in the change claim that it is exempt
   When the Pipeline judges the change request
@@ -251,7 +259,7 @@ Scenario: Who marked the change is read from the platform
 
 ## Stories
 
-### [InDevelopment] STORY-1: Onboard the repository to the agent harness
+### [Deployed] STORY-1: Onboard the repository to the agent harness
 
 #### Satisfies
 - none (repository setup)
@@ -281,7 +289,7 @@ none
 #### Routing
 implementer
 
-### [InDevelopment] STORY-2: Build the core in Go
+### [Deployed] STORY-2: Build the core in Go
 
 #### Satisfies
 - REQ-1
@@ -419,6 +427,12 @@ outside `.github/`) that another repository uses with one line.
 - It passes `--exempt` only for a label that someone other than the author of
   the change request applied, read from the platform's record of the labelling.
   The label names are inputs with defaults.
+- The label counts only while no new commits have been pushed since it was
+  applied. After that it has lapsed, and has to be applied again. The action
+  checks this from the platform's record too.
+- The action may read the platform it runs on: the base and head of the change
+  request, and who set a label. The program never does; it gets those facts as
+  flags (design decision D10).
 - It reports one check: green for exit code 0, red for every other exit code,
   with each test, its verdict and its reason in the job summary, taken from
   the document.

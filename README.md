@@ -48,14 +48,14 @@ Mutation testing makes many small edits across the code and asks whether any tes
 
 As a check in your platform's CI, so that the tests are judged from outside whoever wrote them. It can also be run from a terminal.
 
-## Questions the contract must answer
+## Questions the contract answers
 
-These are open. See the issues.
+The first three are settled in [docs/contract.md](docs/contract.md). The last is settled in part, and the rest of it is issue #3.
 
-- **Failing for the wrong reason.** In a compiled language, removing the implementation may break the build. That is a failure, but not evidence.
-- **Changes with no change in behaviour.** The tests of a refactor rightly pass without it. That needs a declared exemption, not a red check.
-- **What counts as implementation.** Worked out from the change, or declared by the caller.
-- **Cost.** The check runs tests a second time, so it must be limited to the tests the change touches.
+- **Failing for the wrong reason.** Removing the implementation may break the build. That is a failure, but not evidence. A caller who gives a `--build-command` gets "cannot falsify" in that case; without one, the tool cannot tell the two apart. See [Failing for the wrong reason](docs/contract.md#failing-for-the-wrong-reason).
+- **Changes with no change in behaviour.** The tests of a refactor rightly pass without it. Such a change needs a declared exemption: a mark set by someone other than its author, which lapses when new commits are pushed. The tool takes the mark as a flag, on trust; reading it from the platform is part of issue #3. See [Exemptions](docs/contract.md#exemptions).
+- **What counts as implementation.** It is worked out from the change, not declared by the caller: every changed file that is not a test file. The patterns that say what a test file is are built in, or set on the protected base, and never read from the change. See [What counts as implementation](docs/contract.md#what-counts-as-implementation).
+- **Cost.** Each test command runs up to three times, so a check must be limited to the tests the change touches. Today the caller does that by choosing the test commands. For the CI check, the commands are to be defined on the protected base and only the tests the change touches judged. That is part of issue #3 and is not built yet.
 
 ## Not goals
 
