@@ -220,15 +220,25 @@ resolve is `cannot_falsify` even when an exemption is declared.
 | `tests_only` | `--exempt tests-only` | The change is declared to add or alter tests for behaviour that already exists |
 
 **Who may declare one.** The patterns come from the protected base branch.
-The flag stands for a mark on the change request that someone other than its
-author has set, according to the platform's own record. Such a mark lapses as
-soon as new commits are pushed to the change, and has to be set again. It
-would otherwise exempt work that nobody had looked at.
+The flag stands for a mark on the change request. The mark counts only when it
+was set by a person who may maintain the repository and is not an author of
+the change: someone who neither opened the change request nor pushed or
+authored any commit in it. A mark set by an app, a bot or a workflow token
+never counts, because the author may be able to cause it.
+
+Such a mark lapses as soon as new commits are pushed to the change, whoever
+pushes them, and has to be set again. It would otherwise exempt work that
+nobody had looked at.
+
+Who set the mark, and whether it is newer than the last push, come from the
+platform's own record. The dates in a commit are not such a record: whoever
+makes the commit sets them. A mark that cannot be shown to meet these rules
+does not count.
 
 The command cannot see the platform, so it takes the flag on trust and checks
-neither of these things. The caller must pass it only for a mark that is valid
-for the head being judged, and must never take it from a file or a message in
-the change. Reading the mark is the CI check's job (issue #3). A person at a
+none of this. The caller must pass it only for a mark that is valid for the
+head being judged, and must never take it from a file or a message in the
+change. Reading the mark is the CI check's job (issue #3). A person at a
 terminal who passes the flag is declaring it themselves.
 
 `--exempt` with any other value is a usage error.
@@ -449,8 +459,8 @@ eulerchecker --base "$BASE" --head "$HEAD" --test-command 'no-such-runner greet_
 }
 ```
 
-**Exempt.** A maintainer has marked the change as a refactor, and the caller
-passes that on. Nothing is run. Exit code 0.
+**Exempt.** A maintainer who is not an author of the change has marked it as a
+refactor, and the caller passes that on. Nothing is run. Exit code 0.
 
 ```sh
 eulerchecker --base "$BASE" --head "$HEAD" --exempt no-behaviour-change \
