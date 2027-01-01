@@ -1,0 +1,4 @@
+# Per-session agent state. Never committed.
+.claude/wi-context.json
+.claude/.cc-writes/
+.claude/settings.local.json
