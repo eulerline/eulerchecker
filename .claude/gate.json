@@ -7,7 +7,8 @@
     "feedback.env",
     ".claude/gate.json",
     ".claude/onboarding.json",
-    ".claude/requirements.json"
+    ".claude/requirements.json",
+    "scripts/release.sh"
   ],
   "verify_allowlist": [
     "git diff --check \"$(git hash-object -t tree /dev/null)\" HEAD",

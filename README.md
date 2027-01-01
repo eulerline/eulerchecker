@@ -44,7 +44,7 @@ Run it in a clean checkout of the head. The answer is the exit code (0 falsified
 
 `--version` prints the version a program was built as, and `dev` for one built any other way. Built from a clean checkout with the same Go version, the same commit gives the same checksums, so a published version can be rebuilt and compared; `go version <program>` shows which Go version built it. The script does not check that the checkout is clean: a source file that is not committed is built in too.
 
-No version is published yet. The workflow that is to do it when a version tag is pushed is not in this repository yet.
+A version is published when its tag is pushed: `v1.2.3`, or `v1.2.3-rc.1` for a version to try out. The `release` workflow then runs the tests, runs the script and attaches the programs and `checksums.txt` to a release of that tag. It does not replace a release that exists.
 
 ## Verdicts
 
