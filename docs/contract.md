@@ -159,7 +159,7 @@ base has it. The path is never written into it. It is handed to the shell
 beside the command, as the single argument `$1`, so nothing in a name is run,
 whatever characters it holds. The path is given from the root of the worktree
 and starts with `./`, so that a name that begins with a dash is not taken for an
-option. The root directory itself is `.`. The author of a command must write
+option. The root directory itself is `.`. Whoever writes a definition must put
 `"$1"` inside double quotes. Without them the shell splits the path and expands
 wildcards in it, and a command that passes its argument to `eval` or to another
 shell as code undoes the protection. The tool does not check for either.
@@ -176,17 +176,36 @@ Two things end as `cannot_falsify`, never as a pass:
 
 - The change touches no test: `no_test_in_change`.
 - The change touches a test that no definition matches: `no_command_for_test`.
-  The `reason` of the document names every such test, in quotes. The other tests are still
-  judged, and the result as a whole is `cannot_falsify`.
+  The other tests are still judged, the result as a whole is `cannot_falsify`,
+  and the `reason` of the document names every such test, in quotes. When the
+  run ends before its tests are judged, for example on `worktree_dirty` or
+  `build_failed`, `reason` gives that cause instead. The tests without a
+  command are then named only by their entries in `tests`.
 
 An exemption comes before both. See [Exemptions](#exemptions).
 
 **Known limits.**
 
-- The command comes from the base, but what it calls may not. A script or a
-  runner's settings file in the repository is used as the change has it. The
-  tool cannot tell. Whoever writes the definitions should call only what the
+- The command comes from the base, but what it calls may not. With the change
+  in place, a script or a runner's settings file in the repository is used as
+  the change has it. With the implementation swapped, such a file is back to its
+  base state if the change altered it, and gone if the change added it, unless
+  it matches `test_patterns`. A file that matches them counts as a test and
+  stays as the change has it in every run. The tool does not check what a
+  command calls. Whoever writes the definitions should call only what the
   change cannot alter, or protect those files in another way.
+- A verdict says how the command ended, not which tests it ran. So it can come
+  from other tests than those in the file it is listed for, and a file can be
+  `falsified` although its own tests prove nothing or were never run:
+  - Files that share one run share its verdict. One test that depends on the
+    change makes the run fail without it, and every file of that run is then
+    `falsified`. With `argument` set to `none`, that includes a file the
+    command does not run at all.
+  - A runner may read special characters in a path as a pattern, although the
+    shell does not. `go test` takes `...` as a wildcard, so with the definition
+    above a test file in a directory named `pkg/...` makes it test `pkg` and
+    the packages below it, and not that file. Some other runners read a path as
+    a regular expression.
 - Every file that matches `test_patterns` counts as a test, including support
   files such as those under `testdata/`. They need a definition too, for example
   one that runs the tests that use them.
@@ -290,7 +309,8 @@ When the run stops before any test can be judged, for example on
 differ with `--changed-tests`:
 
 - A test without a command keeps `no_command_for_test`, unless the reason is
-  `restore_failed`.
+  `restore_failed`. The `reason` of the document gives the cause the run
+  stopped for.
 - When there is no test to list, because the change touches none or the run
   stopped before working them out, `tests` is empty and the reason code is in
   `data.reason_code`. The result is then `cannot_falsify` or `exempt`, never
@@ -408,7 +428,7 @@ failing command printed.
 | `tests` | One entry per test command, in the order given. With `--changed-tests`, one entry per test file the change touches, in the order git lists them |
 | `tests[].path` | Only there with `--changed-tests`: the path of the test file from the root of the repository |
 | `tests[].command` | The command. With `--changed-tests` it is the one the base defines, unaltered, or null when the base defines none |
-| `tests[].argument` | Only there when the command was given an argument: the value of `$1` |
+| `tests[].argument` | Only there with `--changed-tests`, when the base defines a command for the test file and its `argument` is not `none`: the value of `$1`. Listed even when the command was not run, for example for an exempt change |
 | `tests[].exit_at_head` | The exit status with the change in place, before the swap |
 | `tests[].exit_without_change` | The exit status with the implementation swapped |
 | `tests[].exit_at_head_again` | The exit status at head after the restore. Only run for a test that failed without the change |

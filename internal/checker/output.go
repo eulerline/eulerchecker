@@ -49,8 +49,9 @@ type buildResult struct {
 }
 
 // testResult is one test and its verdict. Path is only there for a test file
-// of the change, and Argument only when the command was given one. Command is
-// null when the base defines none for the file.
+// of the change, and Argument only when the base defines a command that takes
+// one for it, whether or not that command was run. Command is null when the
+// base defines none for the file.
 type testResult struct {
 	Path              string  `json:"path,omitempty"`
 	Command           *string `json:"command"`
@@ -125,7 +126,9 @@ func (t testResult) sentence() string {
 // summarise gives the document its one kind, the worst of the verdicts, and
 // returns the exit code that goes with it. A document that lists no test is
 // never falsified: it is exempt or cannot_falsify, by its own reason code.
-func (d *document) summarise() int {
+// ended is the reason code of a run that ended before its tests were judged,
+// and empty for a run that judged them.
+func (d *document) summarise(ended string) int {
 	if len(d.Data.Tests) == 0 {
 		d.Reason = sentences[d.Data.ReasonCode]
 		if exemptReasons[d.Data.ReasonCode] {
@@ -171,6 +174,9 @@ func (d *document) summarise() int {
 	}
 	total := len(d.Data.Tests)
 	switch {
+	case len(uncovered) > 0 && ended != "":
+		// Adding the missing command would not have given this run an answer.
+		d.Reason = sentences[ended]
 	case len(uncovered) == 1:
 		d.Reason = "The base defines no command for a test the change touches: " + uncovered[0] + "."
 	case len(uncovered) > 1:

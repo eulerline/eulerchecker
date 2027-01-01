@@ -80,6 +80,14 @@ func expectListed(t *testing.T, res result, want ...string) {
 	}
 }
 
+// expectReason checks the document's one-line reason.
+func expectReason(t *testing.T, res result, want string) {
+	t.Helper()
+	if res.doc.Reason != want {
+		t.Errorf("reason %q, want %q", res.doc.Reason, want)
+	}
+}
+
 // expectNoTests checks a document that lists no test.
 func expectNoTests(t *testing.T, res result, code int, kind, verdict, reasonCode string) {
 	t.Helper()
@@ -220,6 +228,8 @@ func TestChangedTestsWithArgumentNone(t *testing.T) {
 
 // Commands the caller gives are not shared: each is run, even when two are
 // equal.
+//
+// @verifies REQ-8
 func TestEqualTestCommandsOfTheCallerEachRun(t *testing.T) {
 	r, base, head := greetRepo(t)
 	log := filepath.Join(filepath.Dir(r.dir), "commands.log")
@@ -373,6 +383,7 @@ func TestTestWithoutACommandKeepsItsReasonWhenTheRunStops(t *testing.T) {
 	expectListed(t, res,
 		"a_test.sh ./a_test.sh cannot_falsify:no_implementation_in_change null null null",
 		"b.spec.js - cannot_falsify:no_command_for_test null null null")
+	expectReason(t, res, "The change has no implementation files, so there is nothing to put back.")
 
 	r.write("greet.sh", "greet() { echo edited; }\n") // not committed
 	res, _ = pipelineJudges(r, base, testsOnly)
@@ -380,6 +391,7 @@ func TestTestWithoutACommandKeepsItsReasonWhenTheRunStops(t *testing.T) {
 	expectListed(t, res,
 		"a_test.sh ./a_test.sh cannot_falsify:worktree_dirty null null null",
 		"b.spec.js - cannot_falsify:no_command_for_test null null null")
+	expectReason(t, res, "A tracked file differs from the head before the run.")
 }
 
 // @verifies REQ-3
@@ -481,6 +493,7 @@ func TestBuildCommandWithTheTestsOfTheChange(t *testing.T) {
 		"a_test.sh - falsified:failed_without_change 0 1 0",
 		"b_test.sh - falsified:failed_without_change 0 1 0",
 		"c.spec.js - cannot_falsify:no_command_for_test null null null")
+	expectReason(t, res, `The base defines no command for a test the change touches: "c.spec.js".`)
 	if b := res.doc.Data.Build; b == nil || b.ExitStatus == nil || *b.ExitStatus != 0 {
 		t.Errorf("the build that succeeded is not listed:\n%s", res.stdout)
 	}
@@ -491,12 +504,22 @@ func TestBuildCommandWithTheTestsOfTheChange(t *testing.T) {
 		"a_test.sh - cannot_falsify:build_failed 0 null null",
 		"b_test.sh - cannot_falsify:build_failed 0 null null",
 		"c.spec.js - cannot_falsify:no_command_for_test null null null")
+	expectReason(t, res, "The code does not build or load without the change, so a failing test would prove nothing.")
 	if got := len(rawRuns(t, log)); got != 1 {
 		t.Errorf("%d runs, want only the one at head", got)
 	}
+
+	res = judge("exit 127")
+	expectResult(t, res, 65, "indeterminate", "cannot_falsify")
+	expectListed(t, res,
+		"a_test.sh - cannot_falsify:command_not_runnable 0 null null",
+		"b_test.sh - cannot_falsify:command_not_runnable 0 null null",
+		"c.spec.js - cannot_falsify:no_command_for_test null null null")
+	expectReason(t, res, "A command could not be run: its runner is missing or may not be executed.")
 	r.assertUntouched(before)
 }
 
+// @verifies REQ-8
 func TestChangedTestsUsageErrors(t *testing.T) {
 	r, base, head := greetRepo(t)
 	before := r.state()
@@ -521,6 +544,7 @@ func TestChangedTestsUsageErrors(t *testing.T) {
 	r.assertUntouched(before)
 }
 
+// @verifies REQ-6
 func TestMalformedTestCommandsAreUsageErrors(t *testing.T) {
 	const good = `{"patterns": ["*_test.sh"], "command": "true"}`
 	cases := []struct {

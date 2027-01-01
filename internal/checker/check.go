@@ -24,7 +24,7 @@ type checker struct {
 	head   string
 	impl   []implFile
 	tests  []testResult
-	reason string // reason code of a run that has no test to list
+	reason string // reason code of a run that ended before its tests were judged
 	build  *buildResult
 	snap   *snapshot
 }
@@ -91,7 +91,7 @@ func (c *checker) run(stdout io.Writer) int {
 	if c.head != "" {
 		doc.Data.Head = &c.head
 	}
-	code := doc.summarise()
+	code := doc.summarise(c.reason)
 	out, err := doc.encode()
 	if err == nil {
 		_, err = stdout.Write(out)
@@ -397,6 +397,7 @@ func (c *checker) judgeTests(ctx context.Context) *halt {
 		if reasonCode != "" {
 			// A test that fails now would prove nothing, so none is run.
 			c.showTail(res)
+			c.reason = reasonCode
 			for i := range c.tests {
 				if t := &c.tests[i]; t.Verdict == "" {
 					t.Verdict, t.ReasonCode = cannotFalsify, reasonCode

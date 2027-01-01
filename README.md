@@ -73,6 +73,8 @@ Known limits:
 - **Some events start no run, whatever the triggers.** On GitHub these are a rewritten base branch, a base changed or a mark taken away by a workflow with its own token, and anything that happens while the change request has a merge conflict. An old result can then stay visible until a run reads the current state from the platform.
 - **Repeating an old run is no way to judge a changed base.** On GitHub a re-run uses the same commit and ref as the run it repeats. The check is therefore to read the current base, head and labels from the platform, and to fail when the base or the head is not the one it was started for. It then takes a new event, not another re-run, to get a fresh result.
 
+<!-- DEFERRED: AB#3 (STORY-3 review round 1: R2 R3 R4 R5) -->
+
 ## Questions the contract answers
 
 The first three are settled in [docs/contract.md](docs/contract.md). The last is settled in part, and the rest of it is issue #3.
@@ -80,7 +82,7 @@ The first three are settled in [docs/contract.md](docs/contract.md). The last is
 - **Failing for the wrong reason.** Removing the implementation may break the build. That is a failure, but not evidence. A caller who gives a `--build-command` gets "cannot falsify" in that case; without one, the tool cannot tell the two apart. See [Failing for the wrong reason](docs/contract.md#failing-for-the-wrong-reason).
 - **Changes with no change in behaviour.** The tests of a refactor rightly pass without it. Such a change needs a declared exemption: a mark set by a person who may maintain the repository and who neither opened the change request nor pushed or authored any commit in it. A mark set by an app, a bot or a workflow token never counts, and a mark lapses when anyone pushes new commits, points the change request at another base branch, or rewrites the base branch so that the change starts from another commit. The tool takes the mark as a flag, on trust, and never reads the platform. Reading the mark there is the job of the CI check, which is issue #3 and not built yet. Which label counts as the mark is set in the workflow file, so the first known limit under [Where it runs](#where-it-runs) applies. See [Exemptions](docs/contract.md#exemptions).
 - **What counts as implementation.** It is worked out from the change, not declared by the caller: every changed file that is not a test file. The patterns that say what a test file is are built in, or set on the protected base, and never read from the change. See [What counts as implementation](docs/contract.md#what-counts-as-implementation).
-- **Cost.** Each test command runs up to three times, so a check must be limited to the tests the change touches. The caller does that by choosing the test commands, or with `--changed-tests`, which judges only the tests the change touches, with commands defined on the base. The CI check that is to use it is issue #3 and not built yet.
+- **Cost.** Each test command runs up to three times, so a check must be limited to the tests the change touches. The caller does that by choosing the test commands, or with `--changed-tests`, which gives a verdict only to the test files the change touches, with commands defined on the base. Such a command may run other tests too, and they then count towards the verdict; see the known limits under [The tests a change touches](docs/contract.md#the-tests-a-change-touches). The CI check that is to use it is issue #3 and not built yet.
 
 ## Not goals
 

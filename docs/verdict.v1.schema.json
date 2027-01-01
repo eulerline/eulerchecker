@@ -145,7 +145,7 @@
                 "minLength": 1
               },
               "argument": {
-                "description": "Only there when the command was given an argument: the value of $1.",
+                "description": "Only there with --changed-tests, when the base defines a command for the test file that takes an argument: the value of $1. Listed even when the command was not run.",
                 "type": "string",
                 "minLength": 1
               },
