@@ -24,6 +24,7 @@ type checker struct {
 	head   string
 	impl   []implFile
 	tests  []testResult
+	build  *buildResult
 	snap   *snapshot
 }
 
@@ -74,7 +75,7 @@ func (c *checker) run(stdout io.Writer) int {
 		Schema:   schemaID,
 		Tool:     "eulerchecker",
 		Version:  version,
-		Data:     documentData{Implementation: c.impl, Tests: c.tests},
+		Data:     documentData{Implementation: c.impl, Build: c.build, Tests: c.tests},
 		Metadata: c.opts.metadata,
 	}
 	if doc.Data.Implementation == nil {
@@ -168,6 +169,9 @@ func (c *checker) judge(ctx context.Context) *halt {
 	if !ok {
 		return &halt{exitTemporary, "another run holds this worktree; nothing was touched, try again later"}
 	}
+	if err := c.recoverEarlierRun(root, gitDir); err != nil {
+		return c.stop("restore_failed", err)
+	}
 
 	base, err := resolveCommit(root, c.opts.base)
 	if err != nil {
@@ -187,9 +191,21 @@ func (c *checker) judge(ctx context.Context) *halt {
 		return c.stop("base_not_ancestor", nil)
 	}
 
-	if _, err := os.Lstat(snapshotDir(gitDir)); err == nil {
-		return c.stop("restore_failed", "an earlier run in this worktree was killed before it could put its files back; its saved copies are in "+snapshotDir(gitDir))
+	cfg, err := loadConfig(root, base)
+	if err != nil {
+		return &halt{exitUsage, err.Error()}
 	}
+	changes, err := changedFiles(root, base, head)
+	if err != nil {
+		return internal(err)
+	}
+	if reasonCode := exemption(c.opts, cfg, changes); reasonCode != "" {
+		for i := range c.tests {
+			c.tests[i].Verdict, c.tests[i].ReasonCode = exempt, reasonCode
+		}
+		return nil
+	}
+
 	dirty, err := trackedChanges(root)
 	if err != nil {
 		return internal(err)
@@ -198,14 +214,9 @@ func (c *checker) judge(ctx context.Context) *halt {
 		return c.stop("worktree_dirty", "tracked files differ from the head:\n"+dirty)
 	}
 
-	changes, err := changedFiles(root, base, head)
-	if err != nil {
-		return internal(err)
-	}
-	tests := parsePatterns(defaultTestPatterns)
 	var implChanges []change
 	for _, ch := range changes {
-		if matchesAny(tests, ch.path) {
+		if matchesAny(cfg.testPatterns, ch.path) {
 			continue
 		}
 		f := implFile{Path: ch.path, baseExec: ch.oldMode == modeExec}
@@ -298,6 +309,31 @@ func (c *checker) judgeTests(ctx context.Context) *halt {
 	}
 	for _, f := range c.impl {
 		c.say("%s for the run: %s", f.Swap, f.Path)
+	}
+	if c.opts.build != "" {
+		c.say("running the build command without the change: %s", c.opts.build)
+		res, err := runCommand(ctx, c.root, c.opts.build)
+		if err != nil {
+			return internal(err)
+		}
+		if res.interrupted {
+			return nil
+		}
+		c.build = &buildResult{Command: c.opts.build, ExitStatus: res.status}
+		reasonCode := map[string]string{
+			ranFailed:      "build_failed",
+			ranNotRunnable: "command_not_runnable",
+			ranKilled:      "killed_by_signal",
+		}[res.outcome()]
+		if reasonCode != "" {
+			// A test that fails now would prove nothing, so none is run.
+			c.showTail(res)
+			for i := range c.tests {
+				if t := &c.tests[i]; t.Verdict == "" {
+					t.Verdict, t.ReasonCode = cannotFalsify, reasonCode
+				}
+			}
+		}
 	}
 	var again []*testResult
 	for i := range c.tests {
@@ -402,4 +438,51 @@ func checkPath(root string, ch change, f implFile) (reasonCode, detail string) {
 		return "path_occupied", f.Path + " already has something untracked at its path"
 	}
 	return "", ""
+}
+
+// exemption returns the reason code when the question does not apply to the
+// change, and an empty string when the change is to be judged.
+func exemption(opts options, cfg config, changes []change) string {
+	switch opts.exempt {
+	case "no-behaviour-change":
+		return "no_behaviour_change"
+	case "tests-only":
+		return "tests_only"
+	}
+	if len(changes) == 0 || len(cfg.exemptPatterns) == 0 {
+		return ""
+	}
+	for _, ch := range changes {
+		if !matchesAny(cfg.exemptPatterns, ch.path) {
+			return ""
+		}
+	}
+	return "only_exempt_paths"
+}
+
+// recoverEarlierRun looks for the saved copies of a run that was killed in
+// this worktree, and undoes what is left of its swap.
+func (c *checker) recoverEarlierRun(root, gitDir string) error {
+	if _, err := os.Lstat(snapshotDir(gitDir)); err != nil {
+		return nil
+	}
+	s, err := loadSnapshot(root, gitDir)
+	if errors.Is(err, errNoManifest) {
+		s.discard() // killed before it swapped anything
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("an earlier run was killed, and its saved copies in %s cannot be read: %w", s.dir, err)
+	}
+	changed, err := s.recoverKilled()
+	if err != nil {
+		return fmt.Errorf("an earlier run was killed, and its files could not be put back from %s: %w", s.dir, err)
+	}
+	if len(changed) > 0 {
+		return fmt.Errorf("an earlier run was killed while these files were swapped, and they have changed since, so they were left alone: %s. Their saved copies are in %s; put the files right and remove that directory",
+			strings.Join(changed, ", "), s.dir)
+	}
+	s.discard()
+	c.say("an earlier run in this worktree was killed; its %d swapped files were checked and put back", len(s.Entries))
+	return nil
 }

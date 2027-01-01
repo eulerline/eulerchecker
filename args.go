@@ -21,12 +21,14 @@ type options struct {
 	head     string
 	worktree string
 	tests    []string
+	build    string
+	exempt   string
 	metadata json.RawMessage
 }
 
 const usageText = `usage: eulerchecker --base <commit> --head <commit> --test-command <command>
-                    [--test-command <command>]... [--worktree <dir>]
-                    [--metadata <json>]
+                    [--test-command <command>]... [--build-command <command>]
+                    [--exempt <reason>] [--worktree <dir>] [--metadata <json>]
        eulerchecker --help
        eulerchecker --version
 `
@@ -40,6 +42,14 @@ const helpText = `Checks whether a test depends on the change it claims to prove
                             have exactly this commit checked out.
   --test-command <command>  A test to judge, run by sh -c in the worktree.
                             Repeat it to judge several; each gets a verdict.
+  --build-command <command> A command that fails when the code cannot be built
+                            or loaded, without running tests. Run once with
+                            the implementation swapped; if it fails, no test
+                            is judged.
+  --exempt <reason>         Declares that the question does not apply to this
+                            change: no-behaviour-change or tests-only. Pass
+                            it only for a mark the author of the change
+                            cannot set.
   --worktree <dir>          The checkout to work in. Defaults to the current
                             directory.
   --metadata <json>         A JSON object, returned unchanged in the output.
@@ -48,8 +58,14 @@ The implementation files of the change are put back to their base state, the
 tests stay as they are at head, each test command is run, and everything is
 put back.
 
+.eulerline/eulerchecker.json, read from the base commit, may set
+test_patterns (what counts as a test; replaces the defaults) and
+exempt_patterns (a change whose files all match is exempt). Both use the
+syntax of .gitignore.
+
 Exit codes:
-   0  every test fails without the change (falsified)
+   0  every test fails without the change (falsified), or the change is
+      exempt
    3  at least one test passes without the change (not falsified)
   64  usage error
   65  the question could not be answered (cannot falsify)
@@ -79,7 +95,7 @@ func parseArgs(args []string) (options, mode, error) {
 		switch name {
 		case "--help", "--version":
 			return o, modeRun, fmt.Errorf("%s is accepted only on its own", name)
-		case "--base", "--head", "--worktree", "--metadata", "--test-command":
+		case "--base", "--head", "--worktree", "--metadata", "--test-command", "--build-command", "--exempt":
 		default:
 			return o, modeRun, fmt.Errorf("unknown flag %s", name)
 		}
@@ -111,6 +127,16 @@ func parseArgs(args []string) (options, mode, error) {
 			o.head = value
 		case "--worktree":
 			o.worktree = value
+		case "--build-command":
+			if strings.TrimSpace(value) == "" {
+				return o, modeRun, errors.New("--build-command needs a command")
+			}
+			o.build = value
+		case "--exempt":
+			if value != "no-behaviour-change" && value != "tests-only" {
+				return o, modeRun, fmt.Errorf("--exempt %s: the reason must be no-behaviour-change or tests-only", value)
+			}
+			o.exempt = value
 		case "--metadata":
 			raw := bytes.TrimSpace([]byte(value))
 			if !json.Valid(raw) || len(raw) == 0 || raw[0] != '{' {

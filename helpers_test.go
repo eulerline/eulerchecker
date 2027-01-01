@@ -194,6 +194,9 @@ func (res result) expect(t *testing.T, code int, verdicts ...string) []testResul
 		3:  {"negative", "not_falsified"},
 		65: {"indeterminate", "cannot_falsify"},
 	}[code]
+	if code == 0 && len(verdicts) > 0 && strings.HasPrefix(verdicts[0], "exempt:") {
+		want[1] = "exempt"
+	}
 	d := res.doc
 	if d.Kind != want[0] || d.Result != want[1] {
 		t.Errorf("kind %q and result %q, want %q and %q", d.Kind, d.Result, want[0], want[1])
