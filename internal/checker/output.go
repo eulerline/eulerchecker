@@ -163,7 +163,8 @@ func (d *document) summarise(ended string) int {
 		if t.Verdict != d.Result {
 			continue
 		}
-		if t.ReasonCode == "no_command_for_test" {
+		// Not by its reason code, which restore_failed replaces.
+		if t.Command == nil && d.Result == cannotFalsify {
 			uncovered = append(uncovered, strconv.Quote(t.Path))
 		}
 		if first == nil {
@@ -172,16 +173,22 @@ func (d *document) summarise(ended string) int {
 			same = false
 		}
 	}
+	missing := "" // names every test in uncovered
+	switch {
+	case len(uncovered) == 1:
+		missing = "The base defines no command for a test the change touches: " + uncovered[0] + "."
+	case len(uncovered) > 1:
+		missing = fmt.Sprintf("The base defines no command for %d tests the change touches: %s.",
+			len(uncovered), strings.Join(uncovered, ", "))
+	}
 	total := len(d.Data.Tests)
 	switch {
-	case len(uncovered) > 0 && ended != "":
-		// Adding the missing command would not have given this run an answer.
-		d.Reason = sentences[ended]
-	case len(uncovered) == 1:
-		d.Reason = "The base defines no command for a test the change touches: " + uncovered[0] + "."
-	case len(uncovered) > 1:
-		d.Reason = fmt.Sprintf("The base defines no command for %d tests the change touches: %s.",
-			len(uncovered), strings.Join(uncovered, ", "))
+	case missing != "" && ended != "":
+		// The cause comes first: adding the missing command would not have
+		// given this run an answer.
+		d.Reason = sentences[ended] + " " + missing
+	case missing != "":
+		d.Reason = missing
 	case total == 1 || d.Result == exempt || (count[d.Result] == total && same && d.Result != falsified):
 		d.Reason = first.sentence()
 	case d.Result == falsified:

@@ -383,15 +383,20 @@ func TestTestWithoutACommandKeepsItsReasonWhenTheRunStops(t *testing.T) {
 	expectListed(t, res,
 		"a_test.sh ./a_test.sh cannot_falsify:no_implementation_in_change null null null",
 		"b.spec.js - cannot_falsify:no_command_for_test null null null")
-	expectReason(t, res, "The change has no implementation files, so there is nothing to put back.")
+	expectReason(t, res, "The change has no implementation files, so there is nothing to put back. "+
+		`The base defines no command for a test the change touches: "b.spec.js".`)
 
+	r.write("tests/helper.js", "//\n")
+	twoWithout := r.commit("another test without a command")
 	r.write("greet.sh", "greet() { echo edited; }\n") // not committed
-	res, _ = pipelineJudges(r, base, testsOnly)
+	res, _ = pipelineJudges(r, base, twoWithout)
 	expectResult(t, res, 65, "indeterminate", "cannot_falsify")
 	expectListed(t, res,
 		"a_test.sh ./a_test.sh cannot_falsify:worktree_dirty null null null",
-		"b.spec.js - cannot_falsify:no_command_for_test null null null")
-	expectReason(t, res, "A tracked file differs from the head before the run.")
+		"b.spec.js - cannot_falsify:no_command_for_test null null null",
+		"tests/helper.js - cannot_falsify:no_command_for_test null null null")
+	expectReason(t, res, "A tracked file differs from the head before the run. "+
+		`The base defines no command for 2 tests the change touches: "b.spec.js", "tests/helper.js".`)
 }
 
 // @verifies REQ-3
@@ -409,9 +414,8 @@ func TestRestoreFailedReplacesNoCommandForTest(t *testing.T) {
 	expectListed(t, res,
 		"a_test.sh ./a_test.sh cannot_falsify:restore_failed 0 1 null",
 		"b.spec.js - cannot_falsify:restore_failed null null null")
-	if res.doc.Reason != "A file could not be put back." {
-		t.Errorf("reason %q", res.doc.Reason)
-	}
+	expectReason(t, res, "A file could not be put back. "+
+		`The base defines no command for a test the change touches: "b.spec.js".`)
 	if !strings.Contains(res.stderr, "lib.sh") {
 		t.Errorf("the file is not named on standard error:\n%s", res.stderr)
 	}
@@ -504,7 +508,8 @@ func TestBuildCommandWithTheTestsOfTheChange(t *testing.T) {
 		"a_test.sh - cannot_falsify:build_failed 0 null null",
 		"b_test.sh - cannot_falsify:build_failed 0 null null",
 		"c.spec.js - cannot_falsify:no_command_for_test null null null")
-	expectReason(t, res, "The code does not build or load without the change, so a failing test would prove nothing.")
+	expectReason(t, res, "The code does not build or load without the change, so a failing test would prove nothing. "+
+		`The base defines no command for a test the change touches: "c.spec.js".`)
 	if got := len(rawRuns(t, log)); got != 1 {
 		t.Errorf("%d runs, want only the one at head", got)
 	}
@@ -515,7 +520,8 @@ func TestBuildCommandWithTheTestsOfTheChange(t *testing.T) {
 		"a_test.sh - cannot_falsify:command_not_runnable 0 null null",
 		"b_test.sh - cannot_falsify:command_not_runnable 0 null null",
 		"c.spec.js - cannot_falsify:no_command_for_test null null null")
-	expectReason(t, res, "A command could not be run: its runner is missing or may not be executed.")
+	expectReason(t, res, "A command could not be run: its runner is missing or may not be executed. "+
+		`The base defines no command for a test the change touches: "c.spec.js".`)
 	r.assertUntouched(before)
 }
 
