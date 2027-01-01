@@ -438,7 +438,8 @@ outside `.github/`) that another repository uses with one line.
   the document.
 - The logic lives in a script that can be run and tested without the platform.
   Tests cover: a checksum that does not match, each verdict, a run without an
-  answer, a label by the author, a label by someone else.
+  answer, a label by the author, a label by someone else, a label that lapsed
+  when new commits were pushed.
 - The workflow that uses the action in this repository lives under `.github/`:
   put its full text in the pull request description for the maintainer to
   commit.
