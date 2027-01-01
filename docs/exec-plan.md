@@ -10,13 +10,18 @@ no issue, apart from repository setup.
 States: New, InDevelopment, Deployed, Released. A story marked `[New]` is ready
 for an agent.
 
-<!-- DEFERRED: AB#3 (M4, M6, M7, M8, M9, M10) -->
+<!-- DEFERRED: AB#3 (M4, M6, M7, M8, M9, M10, M11, M12, M13) -->
 
 ## Requirements
 
 What the tool must do, stated for a person who has not read the code. The
 precise promises are in `docs/contract.md`. A test names the requirement it
 proves with a `@verifies` comment.
+
+Where the tool runs in a pipeline, REQ-6, REQ-7 and REQ-9 to REQ-12 hold only
+if the change cannot alter the workflow that runs the check. Neither the tool
+nor the action can ensure that; whoever uses the check must. The known limit on
+the workflow file in STORY-5 says why and how.
 
 ### REQ-1: A test that depends on the change is reported as falsified
 
@@ -456,13 +461,25 @@ outside `.github/`) that another repository uses with one line.
 
 - It takes an exact version, fetches that version's program and checksum file,
   and runs the program only if it matches.
-- It works out the base and the head of the change request and asks the tool
-  for the tests of the change (STORY-3).
+- It reads the current base and head of the change request from the platform
+  each time it runs, and asks the tool for the tests of the change (STORY-3).
+- It fails when the current base or head differs from what the event or the
+  checkout holds, or cannot be read, and says that a new event is needed. On
+  GitHub a re-run of an earlier run uses the same `GITHUB_SHA` and `GITHUB_REF`
+  as the event that started it. Without this rule, re-running a green run after
+  the base was changed would judge the old base again and report green. The base
+  differs when it is another branch, or when the change now starts from another
+  commit. New commits on the base branch that leave that commit as it was are
+  not a difference.
 - It passes `--exempt` only for a label applied by a person who may maintain
   the repository and who neither opened the change request nor pushed or
   authored any commit in it. A label applied by an app, a bot or a workflow
   token never counts. Who applied it is read from the platform's record of the
-  labelling. The label names are inputs with defaults.
+  labelling. Whether it is still applied is read from the platform at run time
+  too, not from the event, which may be old.
+- The label names are inputs with defaults. Like the version and every other
+  input they come from the workflow file, and the action cannot tell whether
+  the change altered them. See the known limit on the workflow file below.
 - The label counts only while no new commits have been pushed since it was
   applied, whoever pushed them. After that it has lapsed, and has to be
   applied again. The action checks this from the platform's record of the
@@ -492,9 +509,24 @@ outside `.github/`) that another repository uses with one line.
   `synchronize` and `reopened`. Without `edited`, no new run starts when the
   base branch is changed, and a green result for the old base stays on the same
   head.
+- Known limit, which the usage must state too: the change can edit the workflow
+  file that judges it. Under the `pull_request` event, GitHub takes that file,
+  and every input it passes to the action, from the change. A change request can
+  drop the checking step and keep the job's name, or point the input for a label
+  name at an unrelated label that a maintainer applied for another reason. The
+  action cannot prevent either.
+  - The usage must say that whoever uses the action has to protect the workflow
+    file: for example with a required code owner review of `.github/`, or with a
+    required workflow that is enforced from outside the change.
+  - The usage must also say that `pull_request_target` is not the remedy. It
+    takes the workflow file from the base, but it would run the change's code
+    with the base's privileges.
 - Known limit, which the usage must state too: some events start no run,
   whatever the workflow names. The label is no longer valid, but the old result
-  can stay visible until the next run. On GitHub these are:
+  can stay visible until a run reads the current state from the platform. By the
+  rules above a re-run does read it: it fails if the base or the head has
+  changed, and otherwise goes by the labels as they are now. On GitHub the
+  events that start no run are:
   - a rewritten base branch, for which the `pull_request` event has no type;
   - a change request pointed at another base, or a label taken away, by a
     workflow with its own token;
@@ -502,11 +534,14 @@ outside `.github/`) that another repository uses with one line.
 
   Whether GitHub starts a run when it changes the base by itself, after the old
   base branch was deleted, is to be established when this story is built. If it
-  does not, that joins this list.
+  does not, that joins this list. Two more things are to be established then,
+  and the usage must say what was found: which new event carries the current
+  base after the base branch was rewritten, and which result a required check
+  goes by when one head has both a green run and a later one that failed.
 - The action may read the platform it runs on: the base and head of the change
   request, who opened it, who pushed and authored its commits, when commits
-  were pushed, when its base branch was changed or rewritten, who set a label
-  and when, and whether that is a person who may maintain the repository. The
+  were pushed, when its base branch was changed or rewritten, which labels it
+  has now, who set a label and when, and whether that is a person who may maintain the repository. The
   program never does; what it needs to know it gets as flags (design decision
   D10).
 - It reports one check: green for exit code 0, red for every other exit code,
@@ -521,10 +556,17 @@ outside `.github/`) that another repository uses with one line.
   when someone else did, a commit pushed after the label but dated before it,
   a label applied before the base branch was changed, a label applied before
   the base branch was rewritten, a label whose age against the last push or the
-  last change of the base branch cannot be established.
+  last change of the base branch cannot be established, a re-run of a green run
+  after the change request was pointed at another base branch, a re-run after
+  the base branch was rewritten, a re-run after new commits were pushed, a
+  re-run after the label was taken away, a current base or head that cannot be
+  read.
 - The workflow that uses the action in this repository lives under `.github/`:
   put its full text in the pull request description for the maintainer to
-  commit. It must name the same event types as the usage in `README.md`.
+  commit. It must name the same event types as the usage in `README.md`. It must
+  use a published version of the action, not the one in the checkout, which is
+  the change's own. The known limit on the workflow file holds here too, so the
+  description also says how the maintainer can protect `.github/`.
 
 Done when the issue's own test is shown: a change request whose new test does
 not depend on its change gets a red check that names the test. That needs the

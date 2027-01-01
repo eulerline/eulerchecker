@@ -103,6 +103,11 @@ The trial in issue #4 has to show whether the defaults hold.
 the head or the working tree. A change cannot reconfigure the tool that judges
 it. The caller is responsible for the base being on the protected branch.
 
+The caller is also responsible for the change not being able to alter the
+caller. A workflow file taken from the change can leave the tool out or pass
+it other flags, and the tool cannot notice. See the known limits under
+[Where it runs](../README.md#where-it-runs).
+
 | Setting | Type | Default | Meaning |
 |---|---|---|---|
 | `test_patterns` | array of strings | the list above | Replaces the default list |
@@ -242,7 +247,9 @@ cannot be shown to meet these rules does not count.
 The command cannot see the platform, so it takes the flag on trust and checks
 none of this. The caller must pass it only for a mark that is valid for the
 base and head being judged, and must never take it from a file or a message in
-the change. Reading the mark is the CI check's job (issue #3). A person at a
+the change. For a change request, that base and head must be the current ones,
+read from the platform when the check runs: the event that started a run may
+be old. Reading the mark is the CI check's job (issue #3). A person at a
 terminal who passes the flag is declaring it themselves.
 
 `--exempt` with any other value is a usage error.
