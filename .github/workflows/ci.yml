@@ -1,9 +1,9 @@
 name: ci
 
 on:
-  pull_request:
-  push:
-    branches: [main]
+    pull_request:
+    push:
+      branches: [main]
 
 permissions:
   contents: read
@@ -13,17 +13,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ci:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+    ci:
+      runs-on: ubuntu-latest
+      timeout-minutes: 5
+      steps:
+        - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          with:
+            persist-credentials: false
 
-      # Fails on trailing whitespace, a space before a tab in an indent,
-      # conflict markers and blank lines at the end of a file, in every
-      # tracked file. The Go build and test steps join this job with the
-      # first Go code.
-      - name: Whitespace and conflict markers
-        run: git diff --check "$(git hash-object -t tree /dev/null)" HEAD
+        # Fails on trailing whitespace, a space before a tab in an indent,
+        # conflict markers and blank lines at the end of a file, in every
+        # tracked file.
+        - name: Whitespace and conflict markers
+          run: git diff --check "$(git hash-object -t tree /dev/null)" HEAD
+
+        - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+          with:
+            go-version-file: go.mod
+
+        # The tests build the program and run it against small git
+        # repositories they create.
+        - name: Format, vet and test
+          run: |
+            test -z "$(gofmt -l .)"
+            go vet ./...
+            go test ./...
