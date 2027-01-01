@@ -51,11 +51,11 @@ scripts=$(dirname -- "$0")
 cd -- "$scripts/.."
 
 export CGO_ENABLED=0 GOAMD64=v1 GOARM64=v8.0 GOEXPERIMENT='' GOFIPS140=off
-export GOENV=off GOFLAGS='' GOWORK=off GOTOOLCHAIN=local GO_EXTLINK_ENABLED=0
+export GOENV=off GO111MODULE=on GOFLAGS='' GOWORK=off GOTOOLCHAIN=local GO_EXTLINK_ENABLED=0
 # GOPROXY=off alone does not cover the modules that GOPRIVATE names.
 export GOPROXY=off GONOPROXY=none
 # Another Go's files, and debug settings of the compiler.
-unset GOROOT GOCOMPILEDEBUG GOCLOBBERDEADHASH GOSSAFUNC
+unset GOROOT GOCOMPILEDEBUG GOCLOBBERDEADHASH GOSSADIR GOSSAFUNC
 
 set --
 for platform in $platforms; do

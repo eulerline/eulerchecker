@@ -130,6 +130,7 @@ func TestWhatAPublishedVersionHolds(t *testing.T) {
 		for name, value := range map[string]string{
 			"CDPATH":             decoy,
 			"CGO_ENABLED":        "1",
+			"GO111MODULE":        "off",
 			"GOAMD64":            "v3",
 			"GOARM64":            "v8.2",
 			"GOCLOBBERDEADHASH":  "1",
@@ -139,6 +140,7 @@ func TestWhatAPublishedVersionHolds(t *testing.T) {
 			"GOFIPS140":          "latest",
 			"GOFLAGS":            "-gcflags=all=-l",
 			"GOROOT":             filepath.Join(settings, "missing"),
+			"GOSSADIR":           filepath.Join(settings, "ssa"),
 			"GOSSAFUNC":          "main",
 			"GOTOOLCHAIN":        "go1.999.0",
 			"GOWORK":             filepath.Join(settings, "missing.work"),
