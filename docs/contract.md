@@ -1,8 +1,7 @@
 # Contract
 
 > **Status: draft for issue #1.** Nothing here is built yet. Decisions this
-> draft makes that the issue left open are marked **Decision**. Two points
-> that the shared conventions do not settle are marked **Blocked**.
+> draft makes that the issue left open are marked **Decision**.
 
 What a caller can rely on, from this page alone. It follows the shared
 [conventions](https://github.com/eulerline/design/blob/main/conventions.md)
@@ -251,7 +250,8 @@ No other code is used for a result.
 ## Output
 
 A run that ends with exit code 0, 3 or 65 prints one JSON document on standard
-output, described by [verdict.v1.schema.json](verdict.v1.schema.json).
+output and nothing else, described by
+[verdict.v1.schema.json](verdict.v1.schema.json).
 Everything for people goes to standard error, including the last lines a
 failing command printed.
 
@@ -301,13 +301,24 @@ The document holds no names, no email addresses and no times. Adding a field
 does not change the schema version. Removing one, or changing what one means,
 does.
 
-**Blocked: what standard output holds when there is no answer.** The
-conventions say standard output is one JSON document and nothing else, and the
-envelope's `kind` has three values. A usage error (64), a busy worktree (75),
-an internal error, `--help` and `--version` are none of the three. This
-contract therefore promises a document only for exit codes 0, 3 and 65 and
-says nothing about the rest. The conventions page should say whether its rule
-covers only a run that reaches an answer, and what the others print.
+### When there is no answer
+
+The document is promised for exit codes 0, 3 and 65 only.
+
+| Run | Standard output | Exit code |
+|---|---|---|
+| Usage error | Empty | 64 |
+| Another run holds the worktree | Empty | 75 |
+| Internal error, or the tool was interrupted | Undefined: it may be empty or cut short | Any other |
+| `--help` | The help text | 0 |
+| `--version` | The version, on one line | 0 |
+
+What went wrong goes to standard error. A caller reads standard output only
+after exit code 0, 3 or 65, and ignores it after any other.
+
+The tool never exits 0 or 3 unless the whole document was written. A caller
+that finds no readable document after 0, 3 or 65 treats the run as
+`cannot_falsify`.
 
 ## Safety
 
@@ -334,13 +345,10 @@ covers only a run that reaches an answer, and what the others print.
 of the restore. Build tools that compare times would otherwise keep what they
 built from the swapped files and treat it as current.
 
-**Blocked: files the test commands create.** The conventions say a tool leaves
-the working tree as it found it. Untracked and ignored files that a test or
-build command writes, such as caches and reports, are left where they are:
-removing them would delete what the caller's later steps may rely on, and the
-tool cannot tell its commands' output from files that appear for other
-reasons. The conventions page should limit that rule to what the tool itself
-changes, or say that such files must be removed.
+**Files the test commands create are left alone.** Untracked and ignored
+files that a test or build command writes, such as caches and reports, belong
+to the caller and stay where they are. The tool never removes a file it did
+not create.
 
 ## Examples
 
