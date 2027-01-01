@@ -2,7 +2,7 @@
 
 Checks that a test really depends on the change it claims to prove.
 
-> **Status: early.** The core runs from a terminal: it swaps the implementation, runs the tests, judges and restores. Configuration, exemptions, `--build-command` and recovery after a killed run are not built yet. [docs/contract.md](docs/contract.md) says what the finished tool promises; the open issues are the plan.
+> **Status: early.** The tool does what [docs/contract.md](docs/contract.md) says, from a terminal. It has not been tried on a real repository yet, and it does not run as a CI check yet. The open issues are the plan.
 
 ## The problem
 

@@ -14,6 +14,7 @@ const (
 	falsified     = "falsified"
 	notFalsified  = "not_falsified"
 	cannotFalsify = "cannot_falsify"
+	exempt        = "exempt"
 )
 
 // document is what a run that reaches an answer prints. It is described by
@@ -33,8 +34,15 @@ type documentData struct {
 	Base           *string      `json:"base"`
 	Head           *string      `json:"head"`
 	Implementation []implFile   `json:"implementation"`
-	Build          any          `json:"build"`
+	Build          *buildResult `json:"build"`
 	Tests          []testResult `json:"tests"`
+}
+
+// buildResult is the build command and how it ended. The exit status is
+// null when the command was ended by a signal.
+type buildResult struct {
+	Command    string `json:"command"`
+	ExitStatus *int   `json:"exit_status"`
 }
 
 type testResult struct {
@@ -59,8 +67,12 @@ var sentences = map[string]string{
 	"path_occupied":               "A file the run would bring back already has something untracked at its path.",
 	"no_implementation_in_change": "The change has no implementation files, so there is nothing to put back.",
 	"fails_at_head":               "The test fails with the change in place.",
-	"command_not_runnable":        "The test command could not be run: its runner is missing or may not be executed.",
-	"killed_by_signal":            "The test command was ended by a signal.",
+	"build_failed":                "The code does not build or load without the change, so a failing test would prove nothing.",
+	"only_exempt_paths":           "Every file in the change matches an exempt pattern, so the question does not apply.",
+	"no_behaviour_change":         "The change is declared to alter no behaviour, so the question does not apply.",
+	"tests_only":                  "The change is declared to add or alter tests for behaviour that already exists, so the question does not apply.",
+	"command_not_runnable":        "A command could not be run: its runner is missing or may not be executed.",
+	"killed_by_signal":            "A command was ended by a signal.",
 	"not_repeatable":              "The test failed without the change and did not pass again with it.",
 	"snapshot_failed":             "A file could not be saved before the swap.",
 	"restore_failed":              "A file could not be put back.",
@@ -88,6 +100,8 @@ func (d *document) summarise() int {
 	code := exitPositive
 	d.Kind, d.Result = "positive", falsified
 	switch {
+	case count[exempt] > 0:
+		d.Result = exempt
 	case count[cannotFalsify] > 0:
 		d.Kind, d.Result, code = "indeterminate", cannotFalsify, exitIndeterminate
 	case count[notFalsified] > 0:
@@ -108,7 +122,7 @@ func (d *document) summarise() int {
 	}
 	total := len(d.Data.Tests)
 	switch {
-	case total == 1 || (count[d.Result] == total && same && d.Result != falsified):
+	case total == 1 || d.Result == exempt || (count[d.Result] == total && same && d.Result != falsified):
 		d.Reason = first.sentence()
 	case d.Result == falsified:
 		d.Reason = "Every test fails without the change."
