@@ -10,7 +10,7 @@ no issue, apart from repository setup.
 States: New, InDevelopment, Deployed, Released. A story marked `[New]` is ready
 for an agent.
 
-<!-- DEFERRED: AB#3 (M4, M6) -->
+<!-- DEFERRED: AB#3 (M4, M6, M7) -->
 
 ## Requirements
 
@@ -224,11 +224,12 @@ Scenario: A run that reaches no answer is not a pass
 #### Context
 The tests of a refactor rightly pass without it, so such a change needs an
 exemption. An exemption the author could give themselves, or cause automation
-to give, would be a way past the check. A mark that outlived new commits would
-exempt work that nobody had looked at, so it lapses when anyone pushes them
-and has to be set again. Actors: the Author, who opened the change request;
-another Maintainer, a person who may maintain the repository and who neither
-opened the change request nor pushed or authored any commit in it; the
+to give, would be a way past the check. A mark that outlived new commits, or a
+move to another base branch, would exempt work that nobody had looked at. So
+it counts only for the base and head it was set on, lapses when anyone changes
+either, and has to be set again. Actors: the Author, who opened the change
+request; another Maintainer, a person who may maintain the repository and who
+neither opened the change request nor pushed or authored any commit in it; the
 Pipeline.
 
 #### Behavior
@@ -268,6 +269,12 @@ Scenario: A mark by a person who may not maintain the repository does not count
 Scenario: A mark lapses when new commits are pushed
   Given another Maintainer has marked the change request as exempt
     And new commits have been pushed to it since the mark was set
+  When the Pipeline judges the change request
+  Then the tests shall be judged as if there were no mark
+
+Scenario: A mark lapses when the change request is pointed at another base
+  Given another Maintainer has marked the change request as exempt
+    And it has been pointed at another base branch since the mark was set
   When the Pipeline judges the change request
   Then the tests shall be judged as if there were no mark
 
@@ -461,14 +468,22 @@ outside `.github/`) that another repository uses with one line.
   applied again. The action checks this from the platform's record of the
   pushes. The author and committer dates of a commit are set by whoever makes
   it and must not be used to decide this.
+- The label must also be newer than the last change of the base branch: the
+  change request pointed at another one, or the branch rewritten so that the
+  change starts from another commit. Whoever did it, the label has lapsed. The
+  action checks this from the platform's own record too.
 - If the action cannot establish that the label is newer than the push of the
-  current head, or that the person who applied it meets the rule above, the
-  label does not count.
+  current head and the last change of the base branch, or that the person who
+  applied it meets the rule above, the label does not count.
+- The action judges again when the change request is pointed at another base
+  branch, not only when commits are pushed. A result for the old base says
+  nothing about the new one.
 - The action may read the platform it runs on: the base and head of the change
   request, who opened it, who pushed and authored its commits, when commits
-  were pushed, who set a label and when, and whether that is a person who may
-  maintain the repository. The program never does; what it needs to know it
-  gets as flags (design decision D10).
+  were pushed, when its base branch was changed or rewritten, who set a label
+  and when, and whether that is a person who may maintain the repository. The
+  program never does; what it needs to know it gets as flags (design decision
+  D10).
 - It reports one check: green for exit code 0, red for every other exit code,
   with each test, its verdict and its reason in the job summary, taken from
   the document.
@@ -479,10 +494,13 @@ outside `.github/`) that another repository uses with one line.
   a person who may not maintain the repository, a label set by automation, a
   label that lapsed when the author pushed new commits, a label that lapsed
   when someone else did, a commit pushed after the label but dated before it,
-  a label whose age against the last push cannot be established.
+  a label applied before the base branch was changed, a label applied before
+  the base branch was rewritten, a label whose age against the last push or the
+  last change of the base branch cannot be established.
 - The workflow that uses the action in this repository lives under `.github/`:
   put its full text in the pull request description for the maintainer to
-  commit.
+  commit. It must also start the action when the base branch of a change
+  request is changed.
 
 Done when the issue's own test is shown: a change request whose new test does
 not depend on its change gets a red check that names the test. That needs the

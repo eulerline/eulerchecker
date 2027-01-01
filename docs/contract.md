@@ -226,19 +226,23 @@ the change: someone who neither opened the change request nor pushed or
 authored any commit in it. A mark set by an app, a bot or a workflow token
 never counts, because the author may be able to cause it.
 
-Such a mark lapses as soon as new commits are pushed to the change, whoever
-pushes them, and has to be set again. It would otherwise exempt work that
-nobody had looked at.
+Such a mark counts only for the base and head it was set on. It lapses as soon
+as new commits are pushed to the change, whoever pushes them, and has to be set
+again. It lapses in the same way when the change request is pointed at another
+base branch, or when its base branch is rewritten so that the change starts
+from another commit. Either can bring work into the change without a push to
+it. A mark that outlived any of these would exempt work that nobody had looked
+at.
 
-Who set the mark, and whether it is newer than the last push, come from the
-platform's own record. The dates in a commit are not such a record: whoever
-makes the commit sets them. A mark that cannot be shown to meet these rules
-does not count.
+Who set the mark, and whether it is newer than the last push and the last
+change of the base branch, come from the platform's own record. The dates in a
+commit are not such a record: whoever makes the commit sets them. A mark that
+cannot be shown to meet these rules does not count.
 
 The command cannot see the platform, so it takes the flag on trust and checks
 none of this. The caller must pass it only for a mark that is valid for the
-head being judged, and must never take it from a file or a message in the
-change. Reading the mark is the CI check's job (issue #3). A person at a
+base and head being judged, and must never take it from a file or a message in
+the change. Reading the mark is the CI check's job (issue #3). A person at a
 terminal who passes the flag is declaring it themselves.
 
 `--exempt` with any other value is a usage error.
