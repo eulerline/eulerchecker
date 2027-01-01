@@ -2,7 +2,7 @@
 
 Checks that a test really depends on the change it claims to prove.
 
-> **Status: design stage.** There is no working code yet. The open issues are the plan.
+> **Status: early.** The core runs from a terminal: it swaps the implementation, runs the tests, judges and restores. Configuration, exemptions, `--build-command` and recovery after a killed run are not built yet. [docs/contract.md](docs/contract.md) says what the finished tool promises; the open issues are the plan.
 
 ## The problem
 
@@ -20,6 +20,15 @@ For a change and a test command, Eulerchecker:
 If the tests still pass without the change, they do not depend on it.
 
 Your working tree is restored exactly afterwards, on every exit path.
+
+## Try it
+
+```sh
+go build .
+./eulerchecker --base main --head HEAD --test-command 'go test ./pkg/...'
+```
+
+Run it in a clean checkout of the head. The answer is the exit code (0 falsified, 3 not falsified, 65 cannot falsify) and one JSON document on standard output.
 
 ## Verdicts
 

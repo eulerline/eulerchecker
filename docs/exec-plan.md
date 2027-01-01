@@ -45,3 +45,27 @@ none
 
 #### Routing
 implementer
+
+### [InDevelopment] STORY-2: Build the core in Go
+
+#### Satisfies
+- none yet (the requirements from the contract are not adopted here yet)
+
+#### Approach
+Issue #2. What the tool must do is in `docs/contract.md`.
+
+#### Target files
+- go.mod
+- *.go
+
+#### Verify
+`go test ./...`
+
+#### Feature toggle
+none
+
+#### Dependencies
+none
+
+#### Routing
+implementer

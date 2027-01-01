@@ -1,7 +1,7 @@
 # Project: Eulerchecker
 
 Checks whether a test really depends on the change it claims to prove.
-Design stage: there is no code yet. The open issues are the plan.
+Early stage: the core exists (issue #2). The open issues are the plan.
 
 ## Scope rules
 
@@ -40,18 +40,22 @@ administrators too. Nothing is pushed to `main` directly.
 
 ## Test Command
 
-None yet. It arrives with the first Go code (`go test ./...`).
+`go test ./...`
+
+The tests build the program and run it against small repositories they
+create, so they need `git` and `sh`.
 
 ## Lint Command
 
 `git diff --check "$(git hash-object -t tree /dev/null)" HEAD`
 
 This is what the `ci` check runs: whitespace errors and conflict markers in
-every tracked file.
+every tracked file. For Go code also `gofmt -l .` (must print nothing) and
+`go vet ./...`.
 
 ## Local Dev Setup
 
-Nothing to set up yet.
+Go, at least the version in `go.mod`. No other dependencies.
 
 ## Deploy
 
