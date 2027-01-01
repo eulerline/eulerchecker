@@ -1,0 +1,52 @@
+name: release
+
+     # Publishes a version when its tag is pushed: v1.2.3, or v1.2.3-rc.1 for a
+     # version to try out. The version is the tag without the "v".
+on:
+  push:
+         tags:
+           - "v[0-9]+.[0-9]+.[0-9]+"
+           - "v[0-9]+.[0-9]+.[0-9]+-*"
+
+permissions: {}
+
+jobs:
+       release:
+         runs-on: ubuntu-latest
+         timeout-minutes: 10
+         permissions:
+           contents: write # to create the release
+         steps:
+           - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+             with:
+               persist-credentials: false
+
+           # No cache: what is published is built from the tagged commit alone.
+           - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+             with:
+               go-version-file: go.mod
+               cache: false
+
+           - name: Test
+             run: go test ./...
+
+           - name: Build the programs and their checksums
+             run: |
+               mkdir "$RUNNER_TEMP/release"
+               sh scripts/release.sh "${GITHUB_REF_NAME#v}" "$RUNNER_TEMP/release"
+               cat "$RUNNER_TEMP/release/checksums.txt"
+
+           # Fails if the tag already has a release, so a published version is
+           # never replaced by this workflow.
+           - name: Publish
+             env:
+               GH_TOKEN: ${{ github.token }}
+               GH_REPO: ${{ github.repository }}
+             run: |
+               set --
+               case $GITHUB_REF_NAME in
+                 *-*) set -- --prerelease ;;
+               esac
+               gh release create "$GITHUB_REF_NAME" --verify-tag \
+                 --title "$GITHUB_REF_NAME" --generate-notes "$@" \
+                 "$RUNNER_TEMP"/release/*
