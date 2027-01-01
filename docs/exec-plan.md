@@ -10,7 +10,7 @@ no issue, apart from repository setup.
 States: New, InDevelopment, Deployed, Released. A story marked `[New]` is ready
 for an agent.
 
-<!-- DEFERRED: AB#3 (M4, M6, M7, M8, M9, M10, M11, M12, M13) -->
+<!-- DEFERRED: AB#3 (M4, M6, M7, M8, M9, M10, M11, M12, M13, M14, M15, M16) -->
 
 ## Requirements
 
@@ -21,7 +21,10 @@ proves with a `@verifies` comment.
 Where the tool runs in a pipeline, REQ-6, REQ-7 and REQ-9 to REQ-12 hold only
 if the change cannot alter the workflow that runs the check. Neither the tool
 nor the action can ensure that; whoever uses the check must. The known limit on
-the workflow file in STORY-5 says why and how.
+the workflow file in STORY-5 says why and how. A result also holds only for the
+base it was judged against, while the platform may show it on every change
+request with the same head. The known limit on shared results in STORY-5 says
+what that leaves open.
 
 ### REQ-1: A test that depends on the change is reported as falsified
 
@@ -471,6 +474,15 @@ outside `.github/`) that another repository uses with one line.
   differs when it is another branch, or when the change now starts from another
   commit. New commits on the base branch that leave that commit as it was are
   not a difference.
+- It fails when the current base branch of the change request is not protected,
+  or when it cannot read whether it is, and says so. The configuration is read
+  from the base, so whoever can push to the base freely decides what passes.
+  `docs/contract.md` makes the caller responsible for this, and here the action
+  is the caller. A change request against an unprotected branch, for example
+  one stacked on another, stays red until it is pointed at a protected one.
+  Whether GitHub also reports a branch as protected when people can still push
+  to it directly, and how the action can tell, is to be established when this
+  story is built.
 - It passes `--exempt` only for a label applied by a person who may maintain
   the repository and who neither opened the change request nor pushed or
   authored any commit in it. A label applied by an app, a bot or a workflow
@@ -516,11 +528,35 @@ outside `.github/`) that another repository uses with one line.
   name at an unrelated label that a maintainer applied for another reason. The
   action cannot prevent either.
   - The usage must say that whoever uses the action has to protect the workflow
-    file: for example with a required code owner review of `.github/`, or with a
-    required workflow that is enforced from outside the change.
+    file: for example with a required code owner review of `.github/`, with
+    approvals dismissed when new commits are pushed. Without the dismissal
+    GitHub keeps an approval when commits are pushed after it, and the workflow
+    file can change unreviewed.
+  - A required workflow that is enforced from outside the change protects the
+    file too, and the usage must name its price. GitHub starts one only on
+    `opened`, `synchronize` and `reopened`, whatever types it names. It does not
+    judge again when the base or a label changes, so a green result for the old
+    base, or for a label since taken away, can stay.
   - The usage must also say that `pull_request_target` is not the remedy. It
-    takes the workflow file from the base, but it would run the change's code
-    with the base's privileges.
+    runs in the context of the base repository's default branch, so the change
+    cannot alter the workflow file, but judging the change there would run its
+    code with that repository's privileges.
+- Known limit, which the usage must state too: a check result belongs to the
+  head commit, and every change request with that head shares it. GitHub's
+  documentation says that a required check goes by the latest run of each
+  workflow on that commit. So a change request that is red against its own base
+  may be satisfied by a later green run that a second change request from the
+  same head earned against another base, with every rule here followed in both
+  runs. A result proves something only about the base it was judged against.
+  - The rule on unprotected bases keeps a throwaway branch from serving as that
+    other base, but only where the action runs. It does not help when the other
+    base is protected too.
+  - To be established when this story is built, and the usage must say what was
+    found: whether a required check on one change request does accept a later
+    green run that another one earned on the same head; and whether the second
+    base can bring its own workflow file, without the checking step, since a
+    `pull_request` run works on the merge of the change and its base.
+    Protection of the workflow file on the first base would not reach that.
 - Known limit, which the usage must state too: some events start no run,
   whatever the workflow names. The label is no longer valid, but the old result
   can stay visible until a run reads the current state from the platform. By the
@@ -537,16 +573,19 @@ outside `.github/`) that another repository uses with one line.
   does not, that joins this list. Two more things are to be established then,
   and the usage must say what was found: which new event carries the current
   base after the base branch was rewritten, and which result a required check
-  goes by when one head has both a green run and a later one that failed.
+  goes by when one head has both a green run and a later one that failed, for
+  the same base. The opposite order, across two bases, is in the limit on shared
+  results above.
 - The action may read the platform it runs on: the base and head of the change
   request, who opened it, who pushed and authored its commits, when commits
-  were pushed, when its base branch was changed or rewritten, which labels it
-  has now, who set a label and when, and whether that is a person who may maintain the repository. The
-  program never does; what it needs to know it gets as flags (design decision
-  D10).
-- It reports one check: green for exit code 0, red for every other exit code,
-  with each test, its verdict and its reason in the job summary, taken from
-  the document.
+  were pushed, when its base branch was changed or rewritten, whether that
+  branch is protected, which labels it has now, who set a label and when, and
+  whether that is a person who may maintain the repository. The program never
+  does; what it needs to know it gets as flags (design decision D10).
+- It reports one check: green for exit code 0, red for every other exit code and
+  whenever a rule above makes the action fail. The job summary holds each test,
+  its verdict and its reason, taken from the document, and names the base they
+  were judged against.
 - The logic lives in a script that can be run and tested without the platform.
   Tests cover: a checksum that does not match, each verdict, a run without an
   answer, a label by the author, a label by another maintainer, a label by a
@@ -560,13 +599,15 @@ outside `.github/`) that another repository uses with one line.
   after the change request was pointed at another base branch, a re-run after
   the base branch was rewritten, a re-run after new commits were pushed, a
   re-run after the label was taken away, a current base or head that cannot be
-  read.
+  read, a current base branch that is not protected, a base branch whose
+  protection cannot be read.
 - The workflow that uses the action in this repository lives under `.github/`:
   put its full text in the pull request description for the maintainer to
   commit. It must name the same event types as the usage in `README.md`. It must
   use a published version of the action, not the one in the checkout, which is
-  the change's own. The known limit on the workflow file holds here too, so the
-  description also says how the maintainer can protect `.github/`.
+  the change's own. The known limits on the workflow file and on shared results
+  hold here too, so the description also says how the maintainer can protect
+  `.github/`, the dismissal of approvals included.
 
 Done when the issue's own test is shown: a change request whose new test does
 not depend on its change gets a red check that names the test. That needs the
