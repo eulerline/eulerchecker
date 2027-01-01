@@ -38,6 +38,14 @@ The commands come from `test_commands` in `.eulerline/eulerchecker.json`, read f
 
 Run it in a clean checkout of the head. The answer is the exit code (0 falsified, 3 not falsified, 65 cannot falsify) and one JSON document on standard output.
 
+## Releases
+
+`sh scripts/release.sh <version> <output-dir>` builds what a version offers into an empty directory: one program each for `linux/amd64`, `linux/arm64`, `darwin/amd64` and `darwin/arm64`, named `eulerchecker_<os>_<arch>`, and `checksums.txt` with the SHA-256 checksum of each. Windows is not supported: the program needs `sh`, process groups and `flock`.
+
+`--version` prints the version a program was built as, and `dev` for one built any other way. Built from a clean checkout with the same Go version, the same commit gives the same checksums, so a published version can be rebuilt and compared; `go version <program>` shows which Go version built it. The script does not check that the checkout is clean: a source file that is not committed is built in too.
+
+No version is published yet. The workflow that is to do it when a version tag is pushed is not in this repository yet.
+
 ## Verdicts
 
 | Verdict | Meaning |
@@ -73,7 +81,7 @@ Known limits:
 - **Some events start no run, whatever the triggers.** On GitHub these are a rewritten base branch, a base changed or a mark taken away by a workflow with its own token, and anything that happens while the change request has a merge conflict. An old result can then stay visible until a run reads the current state from the platform.
 - **Repeating an old run is no way to judge a changed base.** On GitHub a re-run uses the same commit and ref as the run it repeats. The check is therefore to read the current base, head and labels from the platform, and to fail when the base or the head is not the one it was started for. It then takes a new event, not another re-run, to get a fresh result.
 
-<!-- DEFERRED: AB#3 (STORY-3 review: R2, N3) -->
+<!-- DEFERRED: AB#3 (STORY-3 review: R2, N3; STORY-4 review: M4) -->
 
 ## Questions the contract answers
 

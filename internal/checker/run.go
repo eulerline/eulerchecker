@@ -9,8 +9,9 @@ import (
 )
 
 // version is the tool's version, as printed by --version and in every
-// document.
-var version = "0.1.0"
+// document. scripts/release.sh sets it by name when it builds a version to
+// publish; any other build is "dev".
+var version = "dev"
 
 // Exit codes. They follow the shared conventions; see docs/contract.md.
 const (
