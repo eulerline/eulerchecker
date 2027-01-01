@@ -81,7 +81,7 @@ Known limits:
 - **Some events start no run, whatever the triggers.** On GitHub these are a rewritten base branch, a base changed or a mark taken away by a workflow with its own token, and anything that happens while the change request has a merge conflict. An old result can then stay visible until a run reads the current state from the platform.
 - **Repeating an old run is no way to judge a changed base.** On GitHub a re-run uses the same commit and ref as the run it repeats. The check is therefore to read the current base, head and labels from the platform, and to fail when the base or the head is not the one it was started for. It then takes a new event, not another re-run, to get a fresh result.
 
-<!-- DEFERRED: AB#3 (STORY-3 review: R2, N3) -->
+<!-- DEFERRED: AB#3 (STORY-3 review: R2, N3; STORY-4 review: M4) -->
 
 ## Questions the contract answers
 
