@@ -24,6 +24,7 @@ type checker struct {
 	head   string
 	impl   []implFile
 	tests  []testResult
+	reason string // reason code of a run that has no test to list
 	build  *buildResult
 	snap   *snapshot
 }
@@ -41,7 +42,7 @@ func (c *checker) say(format string, args ...any) {
 
 func (c *checker) run(stdout io.Writer) int {
 	for _, command := range c.opts.tests {
-		c.tests = append(c.tests, testResult{Command: command})
+		c.tests = append(c.tests, testResult{Command: &command})
 	}
 
 	// A signal the tool can catch does not end it at once: the run stops the
@@ -78,6 +79,9 @@ func (c *checker) run(stdout io.Writer) int {
 		Data:     documentData{Implementation: c.impl, Build: c.build, Tests: c.tests},
 		Metadata: c.opts.metadata,
 	}
+	if len(c.tests) == 0 {
+		doc.Data.ReasonCode, doc.Data.Tests = c.reason, []testResult{}
+	}
 	if doc.Data.Implementation == nil {
 		doc.Data.Implementation = []implFile{}
 	}
@@ -98,16 +102,21 @@ func (c *checker) run(stdout io.Writer) int {
 		return exitInternal
 	}
 	for _, t := range c.tests {
-		c.say("%s (%s): %s", t.Verdict, t.ReasonCode, t.Command)
+		c.say("%s (%s): %s", t.Verdict, t.ReasonCode, t.name())
 	}
 	c.say("%s", doc.Reason)
 	return code
 }
 
-// stop gives every test command the verdict cannot_falsify with one reason.
+// stop gives every test the verdict cannot_falsify with one reason. A test the
+// base has no command for keeps its own, unless files could not be put back.
 func (c *checker) stop(reasonCode string, detail any) *halt {
+	c.reason = reasonCode
 	for i := range c.tests {
 		t := &c.tests[i]
+		if t.ReasonCode == "no_command_for_test" && reasonCode != "restore_failed" {
+			continue
+		}
 		t.Verdict, t.ReasonCode = cannotFalsify, reasonCode
 	}
 	if detail != nil {
@@ -147,7 +156,7 @@ func (c *checker) putBack() error {
 	return err
 }
 
-// judge does the work. It returns nil when every test command has a verdict.
+// judge does the work. It returns nil when every test has a verdict.
 func (c *checker) judge(ctx context.Context) *halt {
 	root, err := worktreeRoot(c.opts.worktree)
 	if err != nil {
@@ -199,11 +208,18 @@ func (c *checker) judge(ctx context.Context) *halt {
 	if err != nil {
 		return internal(err)
 	}
+	if c.opts.changed {
+		c.tests = touchedTests(cfg, changes)
+	}
 	if reasonCode := exemption(c.opts, cfg, changes); reasonCode != "" {
+		c.reason = reasonCode
 		for i := range c.tests {
 			c.tests[i].Verdict, c.tests[i].ReasonCode = exempt, reasonCode
 		}
 		return nil
+	}
+	if len(c.tests) == 0 {
+		return c.stop("no_test_in_change", nil)
 	}
 
 	dirty, err := trackedChanges(root)
@@ -252,7 +268,9 @@ func (c *checker) judge(ctx context.Context) *halt {
 		}
 		return c.stop("snapshot_failed", err)
 	}
-	if h := c.judgeTests(ctx); h != nil {
+	h := c.judgeTests(ctx)
+	c.share()
+	if h != nil {
 		if err := c.putBack(); err != nil {
 			h.msg += fmt.Sprintf("; the worktree could not be put back: %v", err)
 		}
@@ -267,14 +285,65 @@ func (c *checker) judge(ctx context.Context) *halt {
 	return nil
 }
 
+// touchedTests lists the test files the change adds or alters, each with the
+// command the base defines for it. One without a command has its verdict
+// already. A deleted test file cannot be run and is not listed.
+func touchedTests(cfg config, changes []change) []testResult {
+	var tests []testResult
+	for _, ch := range changes {
+		if ch.status == 'D' || !matchesAny(cfg.testPatterns, ch.path) {
+			continue
+		}
+		t := testResult{Path: ch.path}
+		if command, argument, ok := cfg.commandFor(ch.path); ok {
+			t.Command, t.Argument = &command, argument
+		} else {
+			t.Verdict, t.ReasonCode = cannotFalsify, "no_command_for_test"
+		}
+		tests = append(tests, t)
+	}
+	return tests
+}
+
+// sameRun returns the first test whose run also answers for test i: the same
+// command with the same argument, for two test files of the change. Commands
+// the caller gave are each run, even when two are equal.
+func (c *checker) sameRun(i int) int {
+	t := c.tests[i]
+	if t.Path == "" || t.Command == nil {
+		return i
+	}
+	for j, other := range c.tests[:i] {
+		if other.Command != nil && *other.Command == *t.Command && other.Argument == t.Argument {
+			return j
+		}
+	}
+	return i
+}
+
+// share gives each test that had no run of its own the outcome of the run
+// that answers for it.
+func (c *checker) share() {
+	for i := range c.tests {
+		if j := c.sameRun(i); j != i {
+			path := c.tests[i].Path
+			c.tests[i] = c.tests[j]
+			c.tests[i].Path = path
+		}
+	}
+}
+
 // judgeTests runs the commands: at head, with the implementation swapped,
 // and at head again for each one that failed in between.
 func (c *checker) judgeTests(ctx context.Context) *halt {
 	pending := 0
 	for i := range c.tests {
 		t := &c.tests[i]
-		c.say("running at head: %s", t.Command)
-		res, err := runCommand(ctx, c.root, t.Command)
+		if t.Verdict != "" || c.sameRun(i) != i {
+			continue
+		}
+		c.say("running at head: %s", t.name())
+		res, err := runCommand(ctx, c.root, *t.Command, t.Argument)
 		if err != nil {
 			return internal(err)
 		}
@@ -312,7 +381,7 @@ func (c *checker) judgeTests(ctx context.Context) *halt {
 	}
 	if c.opts.build != "" {
 		c.say("running the build command without the change: %s", c.opts.build)
-		res, err := runCommand(ctx, c.root, c.opts.build)
+		res, err := runCommand(ctx, c.root, c.opts.build, "")
 		if err != nil {
 			return internal(err)
 		}
@@ -338,11 +407,11 @@ func (c *checker) judgeTests(ctx context.Context) *halt {
 	var again []*testResult
 	for i := range c.tests {
 		t := &c.tests[i]
-		if t.Verdict != "" {
+		if t.Verdict != "" || c.sameRun(i) != i {
 			continue
 		}
-		c.say("running without the change: %s", t.Command)
-		res, err := runCommand(ctx, c.root, t.Command)
+		c.say("running without the change: %s", t.name())
+		res, err := runCommand(ctx, c.root, *t.Command, t.Argument)
 		if err != nil {
 			return internal(err)
 		}
@@ -367,8 +436,8 @@ func (c *checker) judgeTests(ctx context.Context) *halt {
 		return c.stop("restore_failed", err)
 	}
 	for _, t := range again {
-		c.say("running at head again: %s", t.Command)
-		res, err := runCommand(ctx, c.root, t.Command)
+		c.say("running at head again: %s", t.name())
+		res, err := runCommand(ctx, c.root, *t.Command, t.Argument)
 		if err != nil {
 			return internal(err)
 		}

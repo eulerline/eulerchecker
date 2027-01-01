@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -35,7 +36,9 @@ type documentData struct {
 	Head           *string      `json:"head"`
 	Implementation []implFile   `json:"implementation"`
 	Build          *buildResult `json:"build"`
-	Tests          []testResult `json:"tests"`
+	// ReasonCode is only there when Tests is empty.
+	ReasonCode string       `json:"reason_code,omitempty"`
+	Tests      []testResult `json:"tests"`
 }
 
 // buildResult is the build command and how it ended. The exit status is
@@ -45,13 +48,32 @@ type buildResult struct {
 	ExitStatus *int   `json:"exit_status"`
 }
 
+// testResult is one test and its verdict. Path is only there for a test file
+// of the change, and Argument only when the command was given one. Command is
+// null when the base defines none for the file.
 type testResult struct {
-	Command           string `json:"command"`
-	Verdict           string `json:"verdict"`
-	ReasonCode        string `json:"reason_code"`
-	ExitAtHead        *int   `json:"exit_at_head"`
-	ExitWithoutChange *int   `json:"exit_without_change"`
-	ExitAtHeadAgain   *int   `json:"exit_at_head_again"`
+	Path              string  `json:"path,omitempty"`
+	Command           *string `json:"command"`
+	Argument          string  `json:"argument,omitempty"`
+	Verdict           string  `json:"verdict"`
+	ReasonCode        string  `json:"reason_code"`
+	ExitAtHead        *int    `json:"exit_at_head"`
+	ExitWithoutChange *int    `json:"exit_without_change"`
+	ExitAtHeadAgain   *int    `json:"exit_at_head_again"`
+}
+
+// name says which test this is, for people. Anything that comes from a path
+// is quoted, so that a name cannot pass for a line of its own.
+func (t testResult) name() string {
+	switch {
+	case t.Command == nil:
+		return strconv.Quote(t.Path)
+	case t.Argument != "":
+		return *t.Command + " with $1=" + strconv.Quote(t.Argument)
+	case t.Path != "":
+		return *t.Command + " for " + strconv.Quote(t.Path)
+	}
+	return *t.Command
 }
 
 // sentences says each reason code in words a person can read.
@@ -66,6 +88,8 @@ var sentences = map[string]string{
 	"unsupported_path":            "An implementation path is a link or a submodule, or leads outside the worktree.",
 	"path_occupied":               "A file the run would bring back already has something untracked at its path.",
 	"no_implementation_in_change": "The change has no implementation files, so there is nothing to put back.",
+	"no_test_in_change":           "The change touches no test.",
+	"no_command_for_test":         "The base defines no command for a test the change touches.",
 	"fails_at_head":               "The test fails with the change in place.",
 	"build_failed":                "The code does not build or load without the change, so a failing test would prove nothing.",
 	"only_exempt_paths":           "Every file in the change matches an exempt pattern, so the question does not apply.",
@@ -76,6 +100,14 @@ var sentences = map[string]string{
 	"not_repeatable":              "The test failed without the change and did not pass again with it.",
 	"snapshot_failed":             "A file could not be saved before the swap.",
 	"restore_failed":              "A file could not be put back.",
+}
+
+// exemptReasons are the reason codes of exempt. Every other code of a run that
+// judged no test belongs to cannot_falsify.
+var exemptReasons = map[string]bool{
+	"only_exempt_paths":   true,
+	"no_behaviour_change": true,
+	"tests_only":          true,
 }
 
 func (t testResult) sentence() string {
@@ -91,8 +123,18 @@ func (t testResult) sentence() string {
 }
 
 // summarise gives the document its one kind, the worst of the verdicts, and
-// returns the exit code that goes with it.
+// returns the exit code that goes with it. A document that lists no test is
+// never falsified: it is exempt or cannot_falsify, by its own reason code.
 func (d *document) summarise() int {
+	if len(d.Data.Tests) == 0 {
+		d.Reason = sentences[d.Data.ReasonCode]
+		if exemptReasons[d.Data.ReasonCode] {
+			d.Kind, d.Result = "positive", exempt
+			return exitPositive
+		}
+		d.Kind, d.Result = "indeterminate", cannotFalsify
+		return exitIndeterminate
+	}
 	count := map[string]int{}
 	for _, t := range d.Data.Tests {
 		count[t.Verdict]++
@@ -108,11 +150,18 @@ func (d *document) summarise() int {
 		d.Kind, d.Result, code = "negative", notFalsified, exitNegative
 	}
 	var first *testResult
-	same := true
+	var uncovered []string // tests the base has no command for
+	same, noun := true, "test commands"
 	for i := range d.Data.Tests {
 		t := &d.Data.Tests[i]
+		if t.Path != "" {
+			noun = "tests"
+		}
 		if t.Verdict != d.Result {
 			continue
+		}
+		if t.ReasonCode == "no_command_for_test" {
+			uncovered = append(uncovered, strconv.Quote(t.Path))
 		}
 		if first == nil {
 			first = t
@@ -122,14 +171,19 @@ func (d *document) summarise() int {
 	}
 	total := len(d.Data.Tests)
 	switch {
+	case len(uncovered) == 1:
+		d.Reason = "The base defines no command for a test the change touches: " + uncovered[0] + "."
+	case len(uncovered) > 1:
+		d.Reason = fmt.Sprintf("The base defines no command for %d tests the change touches: %s.",
+			len(uncovered), strings.Join(uncovered, ", "))
 	case total == 1 || d.Result == exempt || (count[d.Result] == total && same && d.Result != falsified):
 		d.Reason = first.sentence()
 	case d.Result == falsified:
 		d.Reason = "Every test fails without the change."
 	default:
 		s := first.sentence()
-		d.Reason = fmt.Sprintf("%d of %d test commands ended as %s; the first of them: %s",
-			count[d.Result], total, d.Result, strings.ToLower(s[:1])+s[1:])
+		d.Reason = fmt.Sprintf("%d of %d %s ended as %s; the first of them: %s",
+			count[d.Result], total, noun, d.Result, strings.ToLower(s[:1])+s[1:])
 	}
 	return code
 }

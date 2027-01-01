@@ -10,7 +10,7 @@ A new test that passes proves little on its own. It may pass because the change 
 
 ## What it does
 
-For a change and a test command, Eulerchecker:
+For a change and its tests, Eulerchecker:
 
 1. puts the implementation back to how it was before the change,
 2. keeps the new tests,
@@ -27,6 +27,14 @@ Your working tree is restored exactly afterwards, on every exit path.
 go build .
 ./eulerchecker --base main --head HEAD --test-command 'go test ./pkg/...'
 ```
+
+Or let the protected base say how tests are run, and judge every test the change adds or alters:
+
+```sh
+./eulerchecker --base main --head HEAD --changed-tests
+```
+
+The commands come from `test_commands` in `.eulerline/eulerchecker.json`, read from the base. See [The tests a change touches](docs/contract.md#the-tests-a-change-touches).
 
 Run it in a clean checkout of the head. The answer is the exit code (0 falsified, 3 not falsified, 65 cannot falsify) and one JSON document on standard output.
 
@@ -72,7 +80,7 @@ The first three are settled in [docs/contract.md](docs/contract.md). The last is
 - **Failing for the wrong reason.** Removing the implementation may break the build. That is a failure, but not evidence. A caller who gives a `--build-command` gets "cannot falsify" in that case; without one, the tool cannot tell the two apart. See [Failing for the wrong reason](docs/contract.md#failing-for-the-wrong-reason).
 - **Changes with no change in behaviour.** The tests of a refactor rightly pass without it. Such a change needs a declared exemption: a mark set by a person who may maintain the repository and who neither opened the change request nor pushed or authored any commit in it. A mark set by an app, a bot or a workflow token never counts, and a mark lapses when anyone pushes new commits, points the change request at another base branch, or rewrites the base branch so that the change starts from another commit. The tool takes the mark as a flag, on trust, and never reads the platform. Reading the mark there is the job of the CI check, which is issue #3 and not built yet. Which label counts as the mark is set in the workflow file, so the first known limit under [Where it runs](#where-it-runs) applies. See [Exemptions](docs/contract.md#exemptions).
 - **What counts as implementation.** It is worked out from the change, not declared by the caller: every changed file that is not a test file. The patterns that say what a test file is are built in, or set on the protected base, and never read from the change. See [What counts as implementation](docs/contract.md#what-counts-as-implementation).
-- **Cost.** Each test command runs up to three times, so a check must be limited to the tests the change touches. Today the caller does that by choosing the test commands. For the CI check, the commands are to be defined on the protected base and only the tests the change touches judged. That is part of issue #3 and is not built yet.
+- **Cost.** Each test command runs up to three times, so a check must be limited to the tests the change touches. The caller does that by choosing the test commands, or with `--changed-tests`, which judges only the tests the change touches, with commands defined on the base. The CI check that is to use it is issue #3 and not built yet.
 
 ## Not goals
 

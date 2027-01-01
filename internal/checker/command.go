@@ -37,10 +37,12 @@ func (r cmdResult) outcome() string {
 	}
 }
 
-// runCommand runs a command with sh -c in dir and waits for it. The command
-// reads nothing from the terminal. What it prints is kept only as its last
+// runCommand runs a command with sh -c in dir and waits for it. An argument
+// that is not empty is handed to the shell beside the command, as $1, and is
+// never part of what the shell reads as code. The command reads nothing from
+// the terminal. What it prints is kept only as its last
 // lines. When ctx ends, the command and everything it started is stopped.
-func runCommand(ctx context.Context, dir, command string) (cmdResult, error) {
+func runCommand(ctx context.Context, dir, command, argument string) (cmdResult, error) {
 	var res cmdResult
 	out, err := os.CreateTemp("", "eulerchecker-output-*")
 	if err != nil {
@@ -50,6 +52,9 @@ func runCommand(ctx context.Context, dir, command string) (cmdResult, error) {
 	defer out.Close()
 
 	cmd := exec.Command("sh", "-c", command)
+	if argument != "" {
+		cmd.Args = append(cmd.Args, "sh", argument) // $0 and $1
+	}
 	cmd.Dir = dir
 	cmd.Stdout = out
 	cmd.Stderr = out
