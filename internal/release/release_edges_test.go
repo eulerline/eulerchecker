@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	// The tests below build the program in a subprocess. Importing it makes
@@ -94,9 +95,10 @@ func TestWhatAPublishedVersionHolds(t *testing.T) {
 	})
 
 	// The second build is of the same sources, but in another directory, in a
-	// repository with another history and uncommitted files, and on a machine
-	// set up differently. A published version can only be compared with a
-	// rebuild if none of that reaches the programs.
+	// repository with another history and an uncommitted file that is not a
+	// source file, and on a machine set up differently. A published version can
+	// only be compared with a rebuild if none of that reaches the programs. An
+	// uncommitted source file would: the script does not keep it out.
 	t.Run("a rebuild elsewhere gives the same checksums", func(t *testing.T) {
 		tree := copyOfTheSources(t)
 		for _, args := range [][]string{
@@ -111,24 +113,40 @@ func TestWhatAPublishedVersionHolds(t *testing.T) {
 		}
 		writeFile(t, filepath.Join(tree, "uncommitted"), "")
 
+		// The output directory is named relative to where the Maintainer
+		// stands, which is not the repository. CDPATH offers another directory
+		// of that name.
+		elsewhere, decoy := t.TempDir(), t.TempDir()
+		rebuilt := filepath.Join(elsewhere, "out")
+		for _, dir := range []string{rebuilt, filepath.Join(decoy, "out")} {
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		settings := t.TempDir()
+		goEnv := filepath.Join(settings, "env")
+		writeFile(t, goEnv, "GOFLAGS=-gcflags=all=-l\n")
 		for name, value := range map[string]string{
-			"CGO_ENABLED":  "1",
-			"GOAMD64":      "v3",
-			"GOARM64":      "v8.2",
-			"GOEXPERIMENT": "fieldtrack",
-			"GOFIPS140":    "latest",
-			"GOFLAGS":      "-gcflags=all=-l",
+			"CDPATH":             decoy,
+			"CGO_ENABLED":        "1",
+			"GOAMD64":            "v3",
+			"GOARM64":            "v8.2",
+			"GOCLOBBERDEADHASH":  "1",
+			"GOCOMPILEDEBUG":     "checkptr=1",
+			"GOENV":              goEnv,
+			"GOEXPERIMENT":       "fieldtrack",
+			"GOFIPS140":          "latest",
+			"GOFLAGS":            "-gcflags=all=-l",
+			"GOROOT":             filepath.Join(settings, "missing"),
+			"GOSSAFUNC":          "main",
+			"GOTOOLCHAIN":        "go1.999.0",
+			"GOWORK":             filepath.Join(settings, "missing.work"),
+			"GO_EXTLINK_ENABLED": "1",
 		} {
 			t.Setenv(name, value)
 		}
 
-		// The output directory is named relative to where the Maintainer
-		// stands, which is not the repository.
-		elsewhere := t.TempDir()
-		rebuilt := filepath.Join(elsewhere, "out")
-		if err := os.Mkdir(rebuilt, 0o755); err != nil {
-			t.Fatal(err)
-		}
 		if code, output := release(t, tree, elsewhere, version, "out"); code != 0 {
 			t.Fatalf("exit %d\n%s", code, output)
 		}
@@ -148,6 +166,10 @@ func TestPublishingIsRefused(t *testing.T) {
 		args []string
 		// A file that is already in the output directory.
 		holds string
+		// The directory the script runs from, if not the one that holds "out".
+		from string
+		// The output directory may be entered and written, but not listed.
+		unreadable bool
 	}{
 		{name: "no arguments"},
 		{name: "no output directory argument", args: []string{"1.0.0"}},
@@ -162,21 +184,41 @@ func TestPublishingIsRefused(t *testing.T) {
 		{name: "output directory that does not exist", args: []string{"1.0.0", "missing"}},
 		{name: "output directory that holds a file", args: []string{"1.0.0", "out"}, holds: "old"},
 		{name: "output directory that holds a hidden file", args: []string{"1.0.0", "out"}, holds: ".old"},
+		{name: "output directory that holds a file named by a line break", args: []string{"1.0.0", "out"}, holds: "\n"},
+		{name: "output directory that cannot be read", args: []string{"1.0.0", "out"}, holds: "old", unreadable: true},
+		// Both would resolve to the empty directory "out".
+		{name: "empty output directory argument", args: []string{"1.0.0", ""}, from: "out"},
+		{name: "output directory -", args: []string{"1.0.0", "-"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := os.Mkdir(filepath.Join(dir, "out"), 0o755); err != nil {
+			out := filepath.Join(dir, "out")
+			if err := os.Mkdir(out, 0o755); err != nil {
 				t.Fatal(err)
 			}
+			t.Setenv("OLDPWD", out) // what "cd -" goes to
 			want := []string{".", "out"}
 			if c.holds != "" {
-				writeFile(t, filepath.Join(dir, "out", c.holds), "kept")
+				writeFile(t, filepath.Join(out, c.holds), "kept")
 				want = append(want, "out/"+c.holds)
 			}
+			if c.unreadable {
+				if err := os.Chmod(out, 0o300); err != nil {
+					t.Fatal(err)
+				}
+				// For the cleanup, also when the test stops early.
+				defer os.Chmod(out, 0o755)
+				if _, err := os.ReadDir(out); err == nil {
+					t.Skip("this user, root for example, reads the directory whatever its mode")
+				}
+			}
 
-			if code, output := release(t, root, dir, c.args...); code != 64 || output == "" {
+			if code, output := release(t, root, filepath.Join(dir, c.from), c.args...); code != 64 || output == "" {
 				t.Errorf("exit %d, want 64 with a message\n%s", code, output)
+			}
+			if err := os.Chmod(out, 0o755); err != nil {
+				t.Fatal(err)
 			}
 
 			var got []string
@@ -191,7 +233,7 @@ func TestPublishingIsRefused(t *testing.T) {
 				t.Errorf("the refusal left %q, want %q", got, want)
 			}
 			if c.holds != "" {
-				content, err := os.ReadFile(filepath.Join(dir, "out", c.holds))
+				content, err := os.ReadFile(filepath.Join(out, c.holds))
 				if err != nil || !bytes.Equal(content, []byte("kept")) {
 					t.Errorf("%s is changed: %q %v", c.holds, content, err)
 				}
@@ -216,6 +258,45 @@ func TestAPlatformThatDoesNotBuildStopsThePublication(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(out, checksumFile)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("%s is there although a program did not build: %v", checksumFile, err)
+	}
+}
+
+// What a version is built from is in the checkout. A module that is missing
+// stops the build, also on a machine set up to fetch it.
+//
+// @verifies REQ-10
+func TestAMissingModuleIsNotFetched(t *testing.T) {
+	// A name that never resolves, so that a fetch fails too, but otherwise.
+	const module = "example.invalid/missing"
+	for name, env := range map[string]map[string]string{
+		"through a proxy":      {"GOPROXY": "https://example.invalid"},
+		"as a private module":  {"GOPRIVATE": "*"},
+		"as one without proxy": {"GONOPROXY": "*"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tree, out := copyOfTheSources(t), t.TempDir()
+			mod, err := os.ReadFile(filepath.Join(tree, "go.mod"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(tree, "go.mod"), string(mod)+"\nrequire "+module+" v1.0.0\n")
+			// Any well-formed hash: without one Go stops before it would fetch.
+			hash := "h1:" + strings.Repeat("A", 43) + "=\n"
+			writeFile(t, filepath.Join(tree, "go.sum"),
+				module+" v1.0.0 "+hash+module+" v1.0.0/go.mod "+hash)
+			writeFile(t, filepath.Join(tree, "needs.go"), "package main\n\nimport _ \""+module+"\"\n")
+			for name, value := range env {
+				t.Setenv(name, value)
+			}
+
+			code, output := release(t, tree, tree, "1.0.0", out)
+			if code == 0 || !strings.Contains(output, "disabled by GOPROXY=off") {
+				t.Errorf("exit %d, want the build to stop before a fetch\n%s", code, output)
+			}
+			if got := publishedPrograms(t, out); len(got) != 0 {
+				t.Errorf("the version offers %q although a module is missing", got)
+			}
+		})
 	}
 }
 

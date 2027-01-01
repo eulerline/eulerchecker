@@ -42,7 +42,7 @@ Run it in a clean checkout of the head. The answer is the exit code (0 falsified
 
 `sh scripts/release.sh <version> <output-dir>` builds what a version offers into an empty directory: one program each for `linux/amd64`, `linux/arm64`, `darwin/amd64` and `darwin/arm64`, named `eulerchecker_<os>_<arch>`, and `checksums.txt` with the SHA-256 checksum of each. Windows is not supported: the program needs `sh`, process groups and `flock`.
 
-`--version` prints the version a program was built as, and `dev` for one built any other way. The same commit built with the same Go version gives the same checksums, so a published version can be rebuilt and compared; `go version <program>` shows which Go version built it.
+`--version` prints the version a program was built as, and `dev` for one built any other way. Built from a clean checkout with the same Go version, the same commit gives the same checksums, so a published version can be rebuilt and compared; `go version <program>` shows which Go version built it. The script does not check that the checkout is clean: a source file that is not committed is built in too.
 
 No version is published yet. The workflow that is to do it when a version tag is pushed is not in this repository yet.
 

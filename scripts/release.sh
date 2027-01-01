@@ -8,10 +8,13 @@
 # output directory must exist and be empty. If anything fails, the exit code
 # is not 0 and what the directory holds must not be published.
 #
-# The same commit, built with the same Go version, gives the same checksums.
-# That is why the settings of the machine and the state of the repository are
-# kept out of the build below. Nothing is fetched: the program has no
-# dependencies, and the installed Go is used or the build fails.
+# Built from a clean checkout, the same commit gives the same checksums with
+# the same Go version. Nothing here checks that the checkout is clean: a source
+# file that is not committed, ignored ones included, is built in without a word.
+# What is kept out of the build below is the commit history and the Go settings
+# of the machine that are known to change a program. Nothing is fetched: the
+# program has no dependencies, and if it needed one that is not there, or a
+# newer Go, the build would fail.
 
 set -eu
 
@@ -33,13 +36,26 @@ case $version in
 '' | -* | *[!0-9A-Za-z.+-]*) fail 'the version may hold only letters, digits and . + -' 64 ;;
 esac
 
+# For cd these two do not name a directory: '' is the current one and - the
+# previous one.
+case $2 in
+'' | -) fail 'the output directory must be given by its path' 64 ;;
+esac
+
 unset CDPATH
 out=$(cd -- "$2" && pwd) || fail 'the output directory does not exist' 64
-[ -z "$(ls -A -- "$out")" ] || fail 'the output directory is not empty' 64
-cd -- "$(dirname -- "$0")/.."
+# -q, because $() would drop a name that is only line breaks.
+held=$(ls -Aq -- "$out") || fail 'the output directory cannot be read' 64
+[ -z "$held" ] || fail 'the output directory is not empty' 64
+scripts=$(dirname -- "$0")
+cd -- "$scripts/.."
 
 export CGO_ENABLED=0 GOAMD64=v1 GOARM64=v8.0 GOEXPERIMENT='' GOFIPS140=off
-export GOENV=off GOFLAGS='' GOWORK=off GOTOOLCHAIN=local GOPROXY=off
+export GOENV=off GOFLAGS='' GOWORK=off GOTOOLCHAIN=local GO_EXTLINK_ENABLED=0
+# GOPROXY=off alone does not cover the modules that GOPRIVATE names.
+export GOPROXY=off GONOPROXY=none
+# Another Go's files, and debug settings of the compiler.
+unset GOROOT GOCOMPILEDEBUG GOCLOBBERDEADHASH GOSSAFUNC
 
 set --
 for platform in $platforms; do
