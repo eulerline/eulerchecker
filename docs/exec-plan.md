@@ -120,6 +120,135 @@ Scenario: One answer per run
   Then standard output holds one document whose kind is the worst of the verdicts and the exit code follows it; a usage error prints no document
 ```
 
+### REQ-9: The tests a change touches shall be judged with commands the base defines
+
+#### Context
+A pipeline knows which files a change touches, not how to run them. If the
+change itself said how its tests are run, it could choose a command that always
+fails without it. So the way from a test file to a test command is part of the
+configuration on the protected base. Actors: the Author of a change, the
+Maintainer who keeps the base, the Pipeline that asks for a verdict.
+
+#### Behavior
+```gherkin
+Scenario: The Pipeline judges the tests a change touches
+  Given the Maintainer has defined on the base how tests of a kind are run
+    And the Author's change adds or alters a test of that kind
+  When the Pipeline asks for the tests of the change to be judged
+  Then each test the change touches shall get a verdict
+    And the command that was run for it shall be the one the base defines
+
+Scenario: A change that touches no test is not a pass
+  Given the Author's change alters implementation and touches no test
+  When the Pipeline asks for the tests of the change to be judged
+  Then the result shall be cannot falsify
+    And the reason shall say that the change touches no test
+
+Scenario: A test the base has no command for is not a pass
+  Given the Author's change touches a test that no definition on the base covers
+  When the Pipeline asks for the tests of the change to be judged
+  Then the result shall be cannot falsify
+    And the reason shall name that test
+
+Scenario: The change cannot alter how its own tests are run
+  Given the Author's change also alters how tests are run
+  When the Pipeline asks for the tests of the change to be judged
+  Then the commands shall be the ones the base defined before the change
+
+Scenario: A file name cannot add to the command
+  Given the Author's change adds a test whose name holds characters a shell acts on
+  When the Pipeline asks for the tests of the change to be judged
+  Then the name shall reach the command as one argument
+    And nothing in the name shall be run
+```
+
+### REQ-10: A published version shall be verified before it runs
+
+#### Context
+The check runs inside other people's pipelines with their code checked out. A
+caller must be able to name an exact version and know that what runs is what
+was published. Actors: the Maintainer who publishes, the Pipeline that fetches.
+
+#### Behavior
+```gherkin
+Scenario: The Maintainer publishes a version
+  When the Maintainer publishes a version
+  Then the version shall offer one program per supported platform
+    And it shall offer a checksum for each program
+
+Scenario: The Pipeline runs a verified version
+  Given a published version and its checksums
+  When the Pipeline fetches that exact version
+    And the program matches its published checksum
+  Then the program shall be run
+
+Scenario: A program that does not match is never run
+  Given a published version and its checksums
+  When the Pipeline fetches a program that does not match its published checksum
+  Then the program shall not be run
+    And the check shall fail and say why
+```
+
+### REQ-11: A change request shall show one check result that follows the verdict
+
+#### Context
+Tests are judged from outside whoever wrote them only if the answer appears
+where reviewers look, and only if a run that could not answer never shows as
+green. Actors: the Author, the Reviewer, the Pipeline.
+
+#### Behavior
+```gherkin
+Scenario Outline: The Reviewer sees the verdict on the change request
+  Given the Author has opened a change request
+  When the Pipeline judges its tests and the result is <result>
+  Then the Reviewer shall see one check that <shows>
+    And the check shall name each test with its verdict and reason
+
+  Examples:
+    | result         | shows  |
+    | falsified      | passes |
+    | exempt         | passes |
+    | not falsified  | fails  |
+    | cannot falsify | fails  |
+
+Scenario: A run that reaches no answer is not a pass
+  Given the Author has opened a change request
+  When the Pipeline's run ends without an answer
+  Then the Reviewer shall see a check that fails
+```
+
+### REQ-12: An exemption shall count only when someone other than the author marked the change
+
+#### Context
+The tests of a refactor rightly pass without it, so such a change needs an
+exemption. An exemption the author could give themselves would be a way past
+the check. Actors: the Author, another Maintainer, the Pipeline.
+
+#### Behavior
+```gherkin
+Scenario Outline: Another Maintainer marks the change as exempt
+  Given the Author has opened a change request
+    And another Maintainer has marked it as <mark>
+  When the Pipeline judges the change request
+  Then the result shall be exempt with the reason <reason>
+
+  Examples:
+    | mark                | reason              |
+    | no behaviour change | no behaviour change |
+    | tests only          | tests only          |
+
+Scenario: The Author's own mark does not count
+  Given the Author has marked their own change request as exempt
+  When the Pipeline judges the change request
+  Then the tests shall be judged as if there were no mark
+
+Scenario: Who marked the change is read from the platform
+  Given text or files in the change claim that it is exempt
+  When the Pipeline judges the change request
+  Then the claim shall be ignored
+    And only the platform's own record of who marked it shall count
+```
+
 ## Stories
 
 ### [InDevelopment] STORY-1: Onboard the repository to the agent harness
@@ -181,6 +310,148 @@ none
 
 #### Dependencies
 none
+
+#### Routing
+implementer
+
+### [New] STORY-3: Judge the tests a change touches, with commands from the base
+
+#### Satisfies
+- REQ-9
+
+#### Approach
+Issue #3, first part. The tool gains a way to be asked for "the tests of this
+change" instead of being handed test commands.
+
+Contract first: `docs/contract.md` is changed in the same pull request, before
+the code, and the maintainer accepts that text. It must follow the shared
+conventions; if it cannot, stop and say which convention should change.
+
+- The configuration read from the base gains a list that pairs a pattern with
+  a command template. A template may refer to the path of the test file and to
+  its directory.
+- A flag asks the tool to work out the test commands itself: every test file
+  the change adds or alters, matched against that list in order, first match
+  wins, equal commands run once.
+- A value put into a template reaches the shell as one quoted argument.
+- Two new reasons for cannot falsify: the change touches no test, and a test
+  the change touches has no command. Both join the closed list in the contract
+  and in `docs/verdict.v1.schema.json`.
+- The flag and `--test-command` together are a usage error.
+
+Every test names its requirement with a `@verifies` comment, and REQ-9 joins
+`.claude/requirements.json` in the same change.
+
+#### Target files
+- docs/contract.md
+- docs/verdict.v1.schema.json
+- internal/checker/*.go
+- .claude/requirements.json
+- README.md
+
+#### Verify
+`go test ./...`
+
+#### Feature toggle
+none
+
+#### Dependencies
+none
+
+#### Routing
+implementer
+
+### [New] STORY-4: Publish each version as binaries with checksums
+
+#### Satisfies
+- REQ-10
+
+#### Approach
+Issue #3, second part: the publishing half of REQ-10.
+
+- A script outside `.github/` builds the program for each supported platform
+  from a given version, without cgo and with trimmed paths, stamps the version
+  into it, and writes one checksum file for all of them. Running it twice on
+  the same commit gives the same checksums.
+- A test runs the script for the platform it is on and checks that the program
+  reports the version and matches its line in the checksum file.
+- The release workflow that runs the script on a version tag and attaches the
+  results to a release lives under `.github/`, which is protected: put its full
+  text in the pull request description for the maintainer to commit. Actions
+  are pinned by commit, as in `ci.yml`.
+
+REQ-10 joins `.claude/requirements.json` in the same change.
+
+#### Target files
+- scripts/release.sh
+- internal/checker/*.go
+- internal/release/*_test.go
+- .claude/requirements.json
+- README.md
+
+#### Verify
+`go test ./...`
+
+#### Feature toggle
+none
+
+#### Dependencies
+none
+
+#### Routing
+implementer
+
+### [New] STORY-5: Run as a check on a change request
+
+#### Satisfies
+- REQ-10
+- REQ-11
+- REQ-12
+
+#### Approach
+Issue #3, third part. An action at the root of this repository (`action.yml`,
+outside `.github/`) that another repository uses with one line.
+
+- It takes an exact version, fetches that version's program and checksum file,
+  and runs the program only if it matches.
+- It works out the base and the head of the change request and asks the tool
+  for the tests of the change (STORY-3).
+- It passes `--exempt` only for a label that someone other than the author of
+  the change request applied, read from the platform's record of the labelling.
+  The label names are inputs with defaults.
+- It reports one check: green for exit code 0, red for every other exit code,
+  with each test, its verdict and its reason in the job summary, taken from
+  the document.
+- The logic lives in a script that can be run and tested without the platform.
+  Tests cover: a checksum that does not match, each verdict, a run without an
+  answer, a label by the author, a label by someone else.
+- The workflow that uses the action in this repository lives under `.github/`:
+  put its full text in the pull request description for the maintainer to
+  commit.
+
+Done when the issue's own test is shown: a change request whose new test does
+not depend on its change gets a red check that names the test. That needs the
+maintainer's workflow commit and a published version, so the pull request says
+how to show it and does not claim it.
+
+REQ-11 and REQ-12 join `.claude/requirements.json` in the same change.
+
+#### Target files
+- action.yml
+- action/*
+- internal/action/*_test.go
+- .claude/requirements.json
+- README.md
+
+#### Verify
+`go test ./...`
+
+#### Feature toggle
+none
+
+#### Dependencies
+- STORY-3
+- STORY-4
 
 #### Routing
 implementer
