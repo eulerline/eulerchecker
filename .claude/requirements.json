@@ -35,6 +35,10 @@
     {
       "id": "REQ-8",
       "title": "A caller can act on the exit code and one document alone"
+    },
+    {
+      "id": "REQ-9",
+      "title": "The tests a change touches shall be judged with commands the base defines"
     }
   ]
 }

@@ -111,10 +111,14 @@
             }
           ]
         },
+        "reason_code": {
+          "description": "Only there when tests is empty, which happens only with --changed-tests: the reason code of the result.",
+          "type": "string",
+          "minLength": 1
+        },
         "tests": {
-          "description": "One entry per test command, in the order given.",
+          "description": "One entry per test command, in the order given. With --changed-tests, one entry per test file the change touches, in the order git lists them; empty when there is none to list.",
           "type": "array",
-          "minItems": 1,
           "items": {
             "type": "object",
             "required": [
@@ -127,7 +131,21 @@
             ],
             "additionalProperties": true,
             "properties": {
+              "path": {
+                "description": "Only there with --changed-tests: the path of the test file.",
+                "type": "string",
+                "minLength": 1
+              },
               "command": {
+                "description": "Null only with --changed-tests, for a test file the base defines no command for.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1
+              },
+              "argument": {
+                "description": "Only there with --changed-tests, when the base defines a command for the test file that takes an argument: the value of $1. Listed even when the command was not run.",
                 "type": "string",
                 "minLength": 1
               },
@@ -161,6 +179,42 @@
               {
                 "if": {
                   "properties": {
+                    "command": {
+                      "type": "null"
+                    }
+                  },
+                  "required": [
+                    "command"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "path"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "reason_code": {
+                      "const": "no_command_for_test"
+                    }
+                  },
+                  "required": [
+                    "reason_code"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "command": {
+                      "type": "null"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
                     "verdict": {
                       "const": "falsified"
                     }
@@ -171,6 +225,9 @@
                 },
                 "then": {
                   "properties": {
+                    "command": {
+                      "type": "string"
+                    },
                     "reason_code": {
                       "const": "failed_without_change"
                     },
@@ -201,6 +258,9 @@
                 },
                 "then": {
                   "properties": {
+                    "command": {
+                      "type": "string"
+                    },
                     "reason_code": {
                       "const": "passed_without_change"
                     },
@@ -230,23 +290,7 @@
                 "then": {
                   "properties": {
                     "reason_code": {
-                      "enum": [
-                        "not_a_worktree",
-                        "base_unresolved",
-                        "base_not_ancestor",
-                        "head_mismatch",
-                        "worktree_dirty",
-                        "unsupported_path",
-                        "path_occupied",
-                        "no_implementation_in_change",
-                        "fails_at_head",
-                        "build_failed",
-                        "command_not_runnable",
-                        "killed_by_signal",
-                        "not_repeatable",
-                        "snapshot_failed",
-                        "restore_failed"
-                      ]
+                      "$ref": "#/$defs/cannotFalsifyReason"
                     }
                   }
                 }
@@ -265,11 +309,7 @@
                 "then": {
                   "properties": {
                     "reason_code": {
-                      "enum": [
-                        "only_exempt_paths",
-                        "no_behaviour_change",
-                        "tests_only"
-                      ]
+                      "$ref": "#/$defs/exemptReason"
                     },
                     "exit_at_head": {
                       "type": "null"
@@ -285,6 +325,25 @@
               }
             ]
           }
+        }
+      },
+      "if": {
+        "properties": {
+          "tests": {
+            "maxItems": 0
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "reason_code"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "reason_code"
+          ]
         }
       }
     },
@@ -376,6 +435,7 @@
               "data": {
                 "properties": {
                   "tests": {
+                    "minItems": 1,
                     "items": {
                       "properties": {
                         "verdict": {
@@ -413,6 +473,9 @@
             "properties": {
               "data": {
                 "properties": {
+                  "reason_code": {
+                    "$ref": "#/$defs/exemptReason"
+                  },
                   "tests": {
                     "items": {
                       "properties": {
@@ -526,17 +589,27 @@
             "properties": {
               "data": {
                 "properties": {
+                  "reason_code": {
+                    "$ref": "#/$defs/cannotFalsifyReason"
+                  },
                   "tests": {
-                    "contains": {
-                      "properties": {
-                        "verdict": {
-                          "const": "cannot_falsify"
-                        }
+                    "anyOf": [
+                      {
+                        "maxItems": 0
                       },
-                      "required": [
-                        "verdict"
-                      ]
-                    }
+                      {
+                        "contains": {
+                          "properties": {
+                            "verdict": {
+                              "const": "cannot_falsify"
+                            }
+                          },
+                          "required": [
+                            "verdict"
+                          ]
+                        }
+                      }
+                    ]
                   }
                 }
               }
@@ -575,6 +648,34 @@
         "not_falsified",
         "cannot_falsify",
         "exempt"
+      ]
+    },
+    "cannotFalsifyReason": {
+      "enum": [
+        "not_a_worktree",
+        "base_unresolved",
+        "base_not_ancestor",
+        "head_mismatch",
+        "worktree_dirty",
+        "unsupported_path",
+        "path_occupied",
+        "no_implementation_in_change",
+        "no_test_in_change",
+        "no_command_for_test",
+        "fails_at_head",
+        "build_failed",
+        "command_not_runnable",
+        "killed_by_signal",
+        "not_repeatable",
+        "snapshot_failed",
+        "restore_failed"
+      ]
+    },
+    "exemptReason": {
+      "enum": [
+        "only_exempt_paths",
+        "no_behaviour_change",
+        "tests_only"
       ]
     },
     "commitOrNull": {

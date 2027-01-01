@@ -17,7 +17,29 @@ const configPath = ".eulerline/eulerchecker.json"
 type config struct {
 	testPatterns   []pattern
 	exemptPatterns []pattern
+	testCommands   []testCommand
 }
+
+// testCommand says how the test files that match its patterns are run.
+type testCommand struct {
+	patterns []pattern
+	command  string
+	argument string
+}
+
+// definition is a testCommand as the configuration file writes it.
+type definition struct {
+	Patterns []string `json:"patterns"`
+	Command  string   `json:"command"`
+	Argument *string  `json:"argument"`
+}
+
+// What a command gets as its one argument.
+const (
+	argumentFile      = "file"
+	argumentDirectory = "directory"
+	argumentNone      = "none"
+)
 
 // loadConfig reads the configuration at the base commit. A missing file
 // means the defaults. Every error it returns is a usage error.
@@ -35,8 +57,9 @@ func loadConfig(root, base string) (config, error) {
 		return cfg, err
 	}
 	var file struct {
-		TestPatterns   *[]string `json:"test_patterns"`
-		ExemptPatterns *[]string `json:"exempt_patterns"`
+		TestPatterns   *[]string    `json:"test_patterns"`
+		ExemptPatterns *[]string    `json:"exempt_patterns"`
+		TestCommands   []definition `json:"test_commands"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -63,7 +86,54 @@ func loadConfig(root, base string) (config, error) {
 	if file.ExemptPatterns != nil {
 		cfg.exemptPatterns = parsePatterns(*file.ExemptPatterns)
 	}
+	for i, def := range file.TestCommands {
+		wrong := func(format string, args ...any) (config, error) {
+			return cfg, fmt.Errorf("%s at the base: test_commands, entry %d: %s", configPath, i+1, fmt.Sprintf(format, args...))
+		}
+		if err := checkPatterns(def.Patterns); err != nil {
+			return wrong("%v", err)
+		}
+		tc := testCommand{patterns: parsePatterns(def.Patterns), command: def.Command, argument: argumentFile}
+		if len(tc.patterns) == 0 {
+			return wrong("at least one pattern is required")
+		}
+		if strings.TrimSpace(tc.command) == "" {
+			return wrong("a command is required")
+		}
+		if def.Argument != nil {
+			tc.argument = *def.Argument
+		}
+		switch tc.argument {
+		case argumentFile, argumentDirectory, argumentNone:
+		default:
+			return wrong("argument %q: it must be file, directory or none", tc.argument)
+		}
+		cfg.testCommands = append(cfg.testCommands, tc)
+	}
 	return cfg, nil
+}
+
+// commandFor looks up how a test file is run. The first definition that
+// matches decides. The path is never written into the command: it is returned
+// beside it, for the shell to hand over as "$1". It starts with "./", so that
+// no name can be taken for an option. ok is false when nothing matches.
+func (cfg config) commandFor(file string) (command, argument string, ok bool) {
+	for _, tc := range cfg.testCommands {
+		if !matchesAny(tc.patterns, file) {
+			continue
+		}
+		switch tc.argument {
+		case argumentNone:
+			return tc.command, "", true
+		case argumentDirectory:
+			file = path.Dir(file)
+		}
+		if file != "." {
+			file = "./" + file
+		}
+		return tc.command, file, true
+	}
+	return "", "", false
 }
 
 // checkPatterns refuses a pattern that could never match, so that a typing

@@ -9,8 +9,12 @@ for kinds of answer, exit codes, output, flags and configuration.
 
 ## The question
 
-For one change and one or more test commands: does each test fail when the
+For one change and one or more tests: does each test fail when the
 implementation is put back to how it was before the change?
+
+The caller either gives the test commands, or asks for the tests the change
+touches. In the second case the commands come from the base. See
+[The tests a change touches](#the-tests-a-change-touches).
 
 The change is the difference between two commits, a base and a head. The tool
 works in a checkout of the head. It puts the implementation files of the change
@@ -26,6 +30,9 @@ of this change was never written".
 eulerchecker --base <commit> --head <commit> --test-command <command>
              [--test-command <command>]... [--build-command <command>]
              [--exempt <reason>] [--worktree <dir>] [--metadata <json>]
+eulerchecker --base <commit> --head <commit> --changed-tests
+             [--build-command <command>]
+             [--exempt <reason>] [--worktree <dir>] [--metadata <json>]
 eulerchecker --help
 eulerchecker --version
 ```
@@ -34,7 +41,8 @@ eulerchecker --version
 |---|---|---|
 | `--base` | yes | The commit the change starts from. It must resolve, and must be an ancestor of the head |
 | `--head` | yes | The commit that holds the change. The worktree must have exactly this commit checked out |
-| `--test-command` | yes, one or more | A test to judge. Each one gets its own verdict |
+| `--test-command` | one or more, or `--changed-tests` | A test to judge. Each one gets its own verdict |
+| `--changed-tests` | this, or `--test-command` | Judge every test file the change adds or alters, with the commands the base defines. Takes no value. See [The tests a change touches](#the-tests-a-change-touches) |
 | `--build-command` | no | A command that fails when the code cannot be built or loaded, without running tests. See [Failing for the wrong reason](#failing-for-the-wrong-reason) |
 | `--exempt` | no | Declares that the question does not apply to this change. See [Exemptions](#exemptions) |
 | `--worktree` | no | The checkout to work in. Defaults to the current directory. It must be the top of a git worktree |
@@ -43,8 +51,12 @@ eulerchecker --version
 A commit may be given in any form git resolves. The output always names it by
 its full hash.
 
-Commands are run by `sh -c`, with the worktree as the working directory, in the
-order given. The tool never asks a question on the terminal.
+`--changed-tests` and `--test-command` together are a usage error, and so is
+neither of them.
+
+Commands are run by `sh -c`, with the worktree as the working directory and the
+caller's environment, in the order given. The tool never asks a question on the
+terminal.
 
 `--help` and `--version` are accepted only on their own. Beside any other flag
 they are a usage error, so that exit code 0 can never be read as a verdict.
@@ -112,13 +124,97 @@ it other flags, and the tool cannot notice. See the known limits under
 |---|---|---|---|
 | `test_patterns` | array of strings | the list above | Replaces the default list |
 | `exempt_patterns` | array of strings | empty | A change whose files all match is exempt. See [Exemptions](#exemptions) |
+| `test_commands` | array of objects | empty | How test files are run when the caller asks for the tests the change touches. See the next section |
 
-A missing file means the defaults. A setting the tool does not recognise, or a
-file that is not valid JSON, is a usage error.
+A missing file means the defaults. A setting the tool does not recognise, a
+value it does not accept, or a file that is not valid JSON, is a usage error.
+
+## The tests a change touches
+
+With `--changed-tests` the caller names no command. The tool takes every test
+file the change adds or alters and looks up in `test_commands`, as the base has
+it, how that file is run.
+
+```json
+{
+  "test_commands": [
+    { "patterns": ["*_test.go"], "command": "go test \"$1\"", "argument": "directory" },
+    { "patterns": ["*_test.sh"], "command": "sh \"$1\"" }
+  ]
+}
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `patterns` | yes, at least one | Which test files the command is for, in the syntax of `test_patterns` |
+| `command` | yes | The command, run by `sh -c` |
+| `argument` | no | What the command gets as its one argument, `$1`: `file` (the default) is the path of the test file, `directory` is the directory it is in, `none` is no argument |
+
+The list is tried in order and **the first definition that matches is used**. A
+definition does not make a file a test: only files that match `test_patterns`
+are looked up.
+
+**A file name cannot add to the command.** The command is run exactly as the
+base has it. The path is never written into it. It is handed to the shell
+beside the command, as the single argument `$1`, so nothing in a name is run,
+whatever characters it holds. The path is given from the root of the worktree
+and starts with `./`, so that a name that begins with a dash is not taken for an
+option. The root directory itself is `.`. Whoever writes a definition must put
+`"$1"` inside double quotes. Without them the shell splits the path and expands
+wildcards in it, and a command that passes its argument to `eval` or to another
+shell as code undoes the protection. The tool does not check for either.
+
+**Which files count.** A new and a modified test file both count, and a renamed
+one counts under its new path. A test file the change deletes cannot be run and
+does not count, so a change that only deletes tests touches no test.
+
+**Each test file gets one verdict.** Files whose command and argument are both
+equal share one run, and so have the same verdict. Two Go test files in one
+directory are an example, with the definition above.
+
+Two things end as `cannot_falsify`, never as a pass:
+
+- The change touches no test: `no_test_in_change`.
+- The change touches a test that no definition matches: `no_command_for_test`.
+  The other tests are still judged, the result as a whole is `cannot_falsify`,
+  and the `reason` of the document names every such test, in quotes. When the
+  run stopped for another cause, for example `worktree_dirty`, `build_failed`
+  or `restore_failed`, `reason` gives that cause first and then, after a
+  semicolon in the same sentence, names the tests without a command in the same
+  way.
+
+An exemption comes before both. See [Exemptions](#exemptions).
+
+**Known limits.**
+
+- The command comes from the base, but what it calls may not. With the change
+  in place, a script or a runner's settings file in the repository is used as
+  the change has it. With the implementation swapped, such a file is back to its
+  base state if the change altered it, and gone if the change added it, unless
+  it matches `test_patterns`. A file that matches them counts as a test and
+  stays as the change has it in every run. The tool does not check what a
+  command calls. Whoever writes the definitions should call only what the
+  change cannot alter, or protect those files in another way.
+- A verdict says how the command ended, not which tests it ran. So it can come
+  from other tests than those in the file it is listed for, and a file can be
+  `falsified` although its own tests prove nothing or were never run:
+  - Files that share one run share its verdict. One test that depends on the
+    change makes the run fail without it, and every file of that run is then
+    `falsified`. With `argument` set to `none`, that includes a file the
+    command does not run at all.
+  - A runner may read special characters in a path as a pattern, although the
+    shell does not. `go test` takes `...` as a wildcard, so with the definition
+    above a test file in a directory named `pkg/...` makes it test `pkg` and
+    the packages below it, and not that file. Some other runners read a path as
+    a regular expression.
+- Every file that matches `test_patterns` counts as a test, including support
+  files such as those under `testdata/`. They need a definition too, for example
+  one that runs the tests that use them.
 
 ## Verdicts
 
-Each test command gets exactly one verdict.
+Each test gets exactly one verdict. A test is a `--test-command`, or with
+`--changed-tests` a test file the change touches.
 
 | Verdict | Kind | Precisely |
 |---|---|---|
@@ -140,6 +236,8 @@ this closed list:
 | `unsupported_path` | An implementation path is a symbolic link at base, at head or on disk, lies under a linked directory that leads outside the worktree, or is a submodule |
 | `path_occupied` | A file the run would bring back already has something untracked at its path |
 | `no_implementation_in_change` | The change has no implementation files, so there is nothing to put back |
+| `no_test_in_change` | `--changed-tests` was given, and the change neither adds nor alters a test file |
+| `no_command_for_test` | `--changed-tests` was given, and the base defines no command for this test file |
 | `fails_at_head` | The command exited with a status from 1 to 125 with the change in place |
 | `build_failed` | The build command exited with a status from 1 to 125 with the implementation swapped |
 | `command_not_runnable` | A test or build command exited 126 or 127: its runner is missing or may not be executed |
@@ -175,8 +273,8 @@ exactly those cases, test code included, without running tests: for example
 `go vet ./...`, or a runner's collect-only mode. It is run once after the swap.
 If it fails, every test is `cannot_falsify`, and no test is run.
 
-It is a flag and not a setting because it belongs with the test commands,
-which only the caller knows.
+It is a flag and not a setting: it is one command for the whole run, and the
+caller chooses it. It may be given with `--changed-tests` too.
 
 **Known limits.** A caller must weigh these; the tool cannot remove them.
 
@@ -197,7 +295,8 @@ required check when it does, is what the trial in issue #4 has to measure.
 ### Several tests
 
 The implementation is swapped once. The commands run one after another in that
-state, in the order given.
+state, in the order given, or with `--changed-tests` in the order git lists the
+files.
 
 The document as a whole has one kind, the worst of its verdicts, and the exit
 code follows it:
@@ -207,13 +306,25 @@ code follows it:
 3. Otherwise `falsified`, exit 0.
 
 When the run stops before any test can be judged, for example on
-`base_unresolved`, every test command is listed with that verdict and reason.
+`base_unresolved`, every test is listed with that verdict and reason. Two cases
+differ with `--changed-tests`:
+
+- A test without a command keeps `no_command_for_test`, unless the reason is
+  `restore_failed`. In both cases the `reason` of the document gives the cause
+  the run stopped for, and then, in the same sentence, names every test without
+  a command.
+- When there is no test to list, because the change touches none or the run
+  stopped before working them out, `tests` is empty and the reason code is in
+  `data.reason_code`. The result is then `cannot_falsify` or `exempt`, never
+  `falsified`.
 
 ## Exemptions
 
 A change the question does not apply to is `exempt`: kind positive, exit
 code 0, and never reported as `falsified`. Nothing is swapped and no command
-is run. Every test command is listed with the verdict `exempt`.
+is run. Every test is listed with the verdict `exempt`. With `--changed-tests`
+that holds for a test without a command too, and a change that touches no test
+has an empty list.
 
 The ordinary checks on the inputs still apply first: a base that does not
 resolve is `cannot_falsify` even when an exemption is declared.
@@ -265,7 +376,7 @@ tests would turn every change into a pass.
 |---|---|
 | 0 | Every test is `falsified`, or the change is `exempt`. Also `--help` and `--version` |
 | 3 | At least one test is `not_falsified`, and none is `cannot_falsify` |
-| 64 | Usage error: a flag is missing, unknown or malformed, or the configuration is wrong |
+| 64 | Usage error: a flag is missing, unknown, malformed or given beside one it excludes, or the configuration is wrong |
 | 65 | At least one test is `cannot_falsify` |
 | 75 | Another run holds this worktree. Nothing was touched. Try again later |
 | Any other | An internal error, or the tool itself was interrupted. Treat it as `cannot_falsify` |
@@ -315,7 +426,11 @@ failing command printed.
 | `base`, `head` | Full commit hashes, or null when one did not resolve |
 | `implementation` | The files swapped, or that would have been, each with how. Empty if the run stopped before working them out, or the change is exempt |
 | `build` | Null, or the build command and its exit status |
-| `tests` | One entry per test command, in the order given |
+| `reason_code` | Only there when `tests` is empty: the reason code of the result |
+| `tests` | One entry per test command, in the order given. With `--changed-tests`, one entry per test file the change touches, in the order git lists them |
+| `tests[].path` | Only there with `--changed-tests`: the path of the test file from the root of the repository |
+| `tests[].command` | The command. With `--changed-tests` it is the one the base defines, unaltered, or null when the base defines none |
+| `tests[].argument` | Only there with `--changed-tests`, when the base defines a command for the test file and its `argument` is not `none`: the value of `$1`. Listed even when the command was not run, for example for an exempt change |
 | `tests[].exit_at_head` | The exit status with the change in place, before the swap |
 | `tests[].exit_without_change` | The exit status with the implementation swapped |
 | `tests[].exit_at_head_again` | The exit status at head after the restore. Only run for a test that failed without the change |
@@ -324,7 +439,8 @@ An exit status is null when the command was not run or was ended by a signal.
 
 The document holds no names, no email addresses and no times. Adding a field
 does not change the schema version. Removing one, or changing what one means,
-does.
+does. An empty `tests` and a null `command` occur only with `--changed-tests`,
+so a caller that does not pass it sees the document it always did.
 
 ### When there is no answer
 
@@ -512,4 +628,66 @@ and `not_falsified`. The document as a whole is `not_falsified`, exit code 3.
 ```sh
 eulerchecker --base "$BASE" --head "$HEAD" \
   --test-command 'sh greet_test.sh' --test-command 'sh shape_test.sh'
+```
+
+**The tests of the change.** The base defines how shell tests are run:
+
+```json
+{ "test_commands": [{ "patterns": ["*_test.sh"], "command": "sh \"$1\"" }] }
+```
+
+The caller names no command. `greet_test.sh` is `falsified` and `shape_test.sh`
+is `not_falsified`, so the exit code is 3.
+
+```sh
+eulerchecker --base "$BASE" --head "$HEAD" --changed-tests
+```
+
+```json
+{
+  "schema": "eulerline/eulerchecker/verdict/v1",
+  "tool": "eulerchecker",
+  "version": "0.1.0",
+  "kind": "negative",
+  "result": "not_falsified",
+  "reason": "1 of 2 tests ended as not_falsified; the first of them: the test passes without the change, so it does not depend on it.",
+  "data": {
+    "base": "2f6a1c0d9b7e4a53c8d1e0f6b3a49c7d5e8f0a12",
+    "head": "9c1185a5c5e9fc54612808977ee8f548b2258d31",
+    "implementation": [
+      { "path": "greet.sh", "swap": "reverted" }
+    ],
+    "build": null,
+    "tests": [
+      {
+        "path": "greet_test.sh",
+        "command": "sh \"$1\"",
+        "argument": "./greet_test.sh",
+        "verdict": "falsified",
+        "reason_code": "failed_without_change",
+        "exit_at_head": 0,
+        "exit_without_change": 1,
+        "exit_at_head_again": 0
+      },
+      {
+        "path": "shape_test.sh",
+        "command": "sh \"$1\"",
+        "argument": "./shape_test.sh",
+        "verdict": "not_falsified",
+        "reason_code": "passed_without_change",
+        "exit_at_head": 0,
+        "exit_without_change": 0,
+        "exit_at_head_again": null
+      }
+    ]
+  },
+  "metadata": {}
+}
+```
+
+**A change that touches no test.** Had the change altered only `greet.sh`, the
+same call would exit 65 with this in `data`, beside the other fields:
+
+```json
+{ "reason_code": "no_test_in_change", "tests": [] }
 ```
