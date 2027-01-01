@@ -1,4 +1,4 @@
-package main
+package checker
 
 import (
 	"encoding/json"
@@ -11,6 +11,7 @@ import (
 	"testing"
 )
 
+// @verifies REQ-1
 func TestFalsified(t *testing.T) {
 	r, base, head := greetRepo(t)
 	before := r.state()
@@ -35,6 +36,7 @@ func TestFalsified(t *testing.T) {
 	r.assertUntouched(before)
 }
 
+// @verifies REQ-2
 func TestNotFalsified(t *testing.T) {
 	r, base, head := greetRepo(t)
 	before := r.state()
@@ -46,6 +48,7 @@ func TestNotFalsified(t *testing.T) {
 	r.assertUntouched(before)
 }
 
+// @verifies REQ-8
 func TestSeveralTestsGiveTheWorstKind(t *testing.T) {
 	r, base, head := greetRepo(t)
 	before := r.state()
@@ -61,6 +64,7 @@ func TestSeveralTestsGiveTheWorstKind(t *testing.T) {
 	r.assertUntouched(before)
 }
 
+// @verifies REQ-3
 func TestCommandsThatDoNotRunCleanly(t *testing.T) {
 	r, base, head := greetRepo(t)
 	r.write("runner_test.sh", "echo ran\n") // not executable
@@ -93,6 +97,7 @@ func TestCommandsThatDoNotRunCleanly(t *testing.T) {
 	r.assertUntouched(before)
 }
 
+// @verifies REQ-3
 func TestCrashWithoutTheChangeIsNotEvidence(t *testing.T) {
 	r, base, head := greetRepo(t)
 	before := r.state()
@@ -105,6 +110,7 @@ func TestCrashWithoutTheChangeIsNotEvidence(t *testing.T) {
 	r.assertUntouched(before)
 }
 
+// @verifies REQ-3
 func TestNotRepeatable(t *testing.T) {
 	r, base, head := greetRepo(t)
 	before := r.state()
@@ -119,6 +125,7 @@ func TestNotRepeatable(t *testing.T) {
 	r.assertUntouched(before)
 }
 
+// @verifies REQ-3
 func TestInputsThatCannotBeJudged(t *testing.T) {
 	r, base, head := greetRepo(t)
 	r.git("switch", "-q", "-c", "side", base)
@@ -155,6 +162,7 @@ func TestInputsThatCannotBeJudged(t *testing.T) {
 	}
 }
 
+// @verifies REQ-7
 func TestOnlyTestsChanged(t *testing.T) {
 	r, _, head := greetRepo(t)
 	r.write("tests/more.sh", "true\n")
@@ -164,6 +172,7 @@ func TestOnlyTestsChanged(t *testing.T) {
 		expect(t, 65, "cannot_falsify:no_implementation_in_change")
 }
 
+// @verifies REQ-3
 func TestDirtyWorktree(t *testing.T) {
 	r, base, head := greetRepo(t)
 	r.write("notes.txt", "edited\n")
@@ -180,6 +189,7 @@ func TestDirtyWorktree(t *testing.T) {
 		expect(t, 0, "falsified:failed_without_change")
 }
 
+// @verifies REQ-4
 func TestNewFileIsRemovedAndComesBackWithItsPermissions(t *testing.T) {
 	r := newRepo(t)
 	r.write("keep.txt", "x\n")
@@ -200,6 +210,7 @@ func TestNewFileIsRemovedAndComesBackWithItsPermissions(t *testing.T) {
 	r.assertUntouched(before)
 }
 
+// @verifies REQ-4
 func TestDeletedFileIsBroughtBackForTheRun(t *testing.T) {
 	r := newRepo(t)
 	r.write("old/legacy.sh", "legacy() { echo legacy; }\n")
@@ -226,6 +237,7 @@ func TestDeletedFileIsBroughtBackForTheRun(t *testing.T) {
 	}
 }
 
+// @verifies REQ-5
 func TestLinksAreRefused(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "outside")
 	os.Mkdir(outside, 0o755)
@@ -260,6 +272,7 @@ func TestLinksAreRefused(t *testing.T) {
 	}
 }
 
+// @verifies REQ-4
 func TestWhatTheCommandsLeaveBehind(t *testing.T) {
 	r, base, head := greetRepo(t)
 	before := r.state()
@@ -275,6 +288,7 @@ func TestWhatTheCommandsLeaveBehind(t *testing.T) {
 	r.assertUntouched(before)
 }
 
+// @verifies REQ-8
 func TestMetadataIsReturned(t *testing.T) {
 	r, base, head := greetRepo(t)
 	res := r.check("--base", base, "--head", head, "--test-command", "sh greet_test.sh",
@@ -287,6 +301,7 @@ func TestMetadataIsReturned(t *testing.T) {
 	}
 }
 
+// @verifies REQ-8
 func TestUsageErrors(t *testing.T) {
 	r, base, head := greetRepo(t)
 	before := r.state()
@@ -313,6 +328,7 @@ func TestUsageErrors(t *testing.T) {
 	r.assertUntouched(before)
 }
 
+// @verifies REQ-8
 func TestHelpAndVersion(t *testing.T) {
 	for _, flag := range []string{"--help", "--version"} {
 		out, err := exec.Command(program, flag).Output()
@@ -326,6 +342,7 @@ func TestHelpAndVersion(t *testing.T) {
 	}
 }
 
+// @verifies REQ-4
 func TestInterruptedRunPutsEverythingBack(t *testing.T) {
 	r, base, head := greetRepo(t)
 	before := r.state()
@@ -354,6 +371,7 @@ func TestInterruptedRunPutsEverythingBack(t *testing.T) {
 		expect(t, 0, "falsified:failed_without_change")
 }
 
+// @verifies REQ-5
 func TestSecondRunInTheSameWorktreeWaitsItsTurn(t *testing.T) {
 	r, base, head := greetRepo(t)
 	before := r.state()
