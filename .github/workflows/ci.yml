@@ -1,0 +1,29 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Fails on trailing whitespace, a space before a tab in an indent,
+      # conflict markers and blank lines at the end of a file, in every
+      # tracked file. The Go build and test steps join this job with the
+      # first Go code.
+      - name: Whitespace and conflict markers
+        run: git diff --check "$(git hash-object -t tree /dev/null)" HEAD
