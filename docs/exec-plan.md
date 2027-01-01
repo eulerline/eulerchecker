@@ -10,11 +10,21 @@ no issue, apart from repository setup.
 States: New, InDevelopment, Deployed, Released. A story marked `[New]` is ready
 for an agent.
 
+<!-- DEFERRED: AB#3 (M4, M6, M7, M8, M9, M10, M11, M12, M13, M14, M15, M16) -->
+
 ## Requirements
 
 What the tool must do, stated for a person who has not read the code. The
 precise promises are in `docs/contract.md`. A test names the requirement it
 proves with a `@verifies` comment.
+
+Where the tool runs in a pipeline, REQ-6, REQ-7 and REQ-9 to REQ-12 hold only
+if the change cannot alter the workflow that runs the check. Neither the tool
+nor the action can ensure that; whoever uses the check must. The known limit on
+the workflow file in STORY-5 says why and how. A result also holds only for the
+base it was judged against, while the platform may show it on every change
+request with the same head. The known limit on shared results in STORY-5 says
+what that leaves open.
 
 ### REQ-1: A test that depends on the change is reported as falsified
 
@@ -217,12 +227,18 @@ Scenario: A run that reaches no answer is not a pass
   Then the Reviewer shall see a check that fails
 ```
 
-### REQ-12: An exemption shall count only when someone other than the author marked the change
+### REQ-12: An exemption shall count only when a maintainer who is not an author of the change marked it
 
 #### Context
 The tests of a refactor rightly pass without it, so such a change needs an
-exemption. An exemption the author could give themselves would be a way past
-the check. Actors: the Author, another Maintainer, the Pipeline.
+exemption. An exemption the author could give themselves, or cause automation
+to give, would be a way past the check. A mark that outlived new commits, or a
+move to another base branch, would exempt work that nobody had looked at. So
+it counts only for the base and head it was set on, lapses when anyone changes
+either, and has to be set again. Actors: the Author, who opened the change
+request; another Maintainer, a person who may maintain the repository and who
+neither opened the change request nor pushed or authored any commit in it; the
+Pipeline.
 
 #### Behavior
 ```gherkin
@@ -242,6 +258,40 @@ Scenario: The Author's own mark does not count
   When the Pipeline judges the change request
   Then the tests shall be judged as if there were no mark
 
+Scenario: A mark set by automation does not count
+  Given an app, a bot or a workflow token has marked the change request as exempt
+  When the Pipeline judges the change request
+  Then the tests shall be judged as if there were no mark
+
+Scenario: A mark by a Maintainer who worked on the change does not count
+  Given the Author has opened a change request
+    And a Maintainer who pushed or authored a commit in it has marked it as exempt
+  When the Pipeline judges the change request
+  Then the tests shall be judged as if there were no mark
+
+Scenario: A mark by a person who may not maintain the repository does not count
+  Given a person who may not maintain the repository has marked the change request as exempt
+  When the Pipeline judges the change request
+  Then the tests shall be judged as if there were no mark
+
+Scenario: A mark lapses when new commits are pushed
+  Given another Maintainer has marked the change request as exempt
+    And new commits have been pushed to it since the mark was set
+  When the Pipeline judges the change request
+  Then the tests shall be judged as if there were no mark
+
+Scenario: A mark lapses when the change request is pointed at another base
+  Given another Maintainer has marked the change request as exempt
+    And it has been pointed at another base branch since the mark was set
+  When the Pipeline judges the change request
+  Then the tests shall be judged as if there were no mark
+
+Scenario: The dates in a commit do not keep a mark alive
+  Given another Maintainer has marked the change request as exempt
+    And a commit dated before the mark has been pushed after it
+  When the Pipeline judges the change request
+  Then the tests shall be judged as if there were no mark
+
 Scenario: Who marked the change is read from the platform
   Given text or files in the change claim that it is exempt
   When the Pipeline judges the change request
@@ -251,7 +301,7 @@ Scenario: Who marked the change is read from the platform
 
 ## Stories
 
-### [InDevelopment] STORY-1: Onboard the repository to the agent harness
+### [Deployed] STORY-1: Onboard the repository to the agent harness
 
 #### Satisfies
 - none (repository setup)
@@ -281,7 +331,7 @@ none
 #### Routing
 implementer
 
-### [InDevelopment] STORY-2: Build the core in Go
+### [Deployed] STORY-2: Build the core in Go
 
 #### Satisfies
 - REQ-1
@@ -414,20 +464,150 @@ outside `.github/`) that another repository uses with one line.
 
 - It takes an exact version, fetches that version's program and checksum file,
   and runs the program only if it matches.
-- It works out the base and the head of the change request and asks the tool
-  for the tests of the change (STORY-3).
-- It passes `--exempt` only for a label that someone other than the author of
-  the change request applied, read from the platform's record of the labelling.
-  The label names are inputs with defaults.
-- It reports one check: green for exit code 0, red for every other exit code,
-  with each test, its verdict and its reason in the job summary, taken from
-  the document.
+- It reads the current base and head of the change request from the platform
+  each time it runs, and asks the tool for the tests of the change (STORY-3).
+- It fails when the current base or head differs from what the event or the
+  checkout holds, or cannot be read, and says that a new event is needed. On
+  GitHub a re-run of an earlier run uses the same `GITHUB_SHA` and `GITHUB_REF`
+  as the event that started it. Without this rule, re-running a green run after
+  the base was changed would judge the old base again and report green. The base
+  differs when it is another branch, or when the change now starts from another
+  commit. New commits on the base branch that leave that commit as it was are
+  not a difference.
+- It fails when the current base branch of the change request is not protected,
+  or when it cannot read whether it is, and says so. The configuration is read
+  from the base, so whoever can push to the base freely decides what passes.
+  `docs/contract.md` makes the caller responsible for this, and here the action
+  is the caller. A change request against an unprotected branch, for example
+  one stacked on another, stays red until it is pointed at a protected one.
+  Whether GitHub also reports a branch as protected when people can still push
+  to it directly, and how the action can tell, is to be established when this
+  story is built.
+- It passes `--exempt` only for a label applied by a person who may maintain
+  the repository and who neither opened the change request nor pushed or
+  authored any commit in it. A label applied by an app, a bot or a workflow
+  token never counts. Who applied it is read from the platform's record of the
+  labelling. Whether it is still applied is read from the platform at run time
+  too, not from the event, which may be old.
+- The label names are inputs with defaults. Like the version and every other
+  input they come from the workflow file, and the action cannot tell whether
+  the change altered them. See the known limit on the workflow file below.
+- The label counts only while no new commits have been pushed since it was
+  applied, whoever pushed them. After that it has lapsed, and has to be
+  applied again. The action checks this from the platform's record of the
+  pushes. The author and committer dates of a commit are set by whoever makes
+  it and must not be used to decide this.
+- The label must also be newer than the last change of the base branch: the
+  change request pointed at another one, or the branch rewritten so that the
+  change starts from another commit. Whoever did it, the label has lapsed. The
+  action checks this from the platform's own record too.
+- If the action cannot establish that the label is newer than the push of the
+  current head and the last change of the base branch, or that the person who
+  applied it meets the rule above, the label does not count.
+- The change request must be judged again when it is pointed at another base
+  branch, not only when commits are pushed. A result for the old base says
+  nothing about the new one. An action cannot start itself: the workflow that
+  uses it has to start it, in this repository and in every other. On GitHub
+  that workflow must name these types of the `pull_request` event:
+  - `opened` and `reopened`, for the first result and for a change request that
+    was closed in between;
+  - `synchronize`, for new commits pushed to the change request;
+  - `edited`, for a change request pointed at another base branch. It is also
+    raised when the title or the text is edited, and the action then judges
+    again as well;
+  - `labeled` and `unlabeled`, for a label applied or taken away.
+- The usage in `README.md` must show the workflow with all of these types, and
+  say why `edited` is there. A workflow that names no types gets only `opened`,
+  `synchronize` and `reopened`. Without `edited`, no new run starts when the
+  base branch is changed, and a green result for the old base stays on the same
+  head.
+- Known limit, which the usage must state too: the change can edit the workflow
+  file that judges it. Under the `pull_request` event, GitHub takes that file,
+  and every input it passes to the action, from the change. A change request can
+  drop the checking step and keep the job's name, or point the input for a label
+  name at an unrelated label that a maintainer applied for another reason. The
+  action cannot prevent either.
+  - The usage must say that whoever uses the action has to protect the workflow
+    file: for example with a required code owner review of `.github/`, with
+    approvals dismissed when new commits are pushed. Without the dismissal
+    GitHub keeps an approval when commits are pushed after it, and the workflow
+    file can change unreviewed.
+  - A required workflow that is enforced from outside the change protects the
+    file too, and the usage must name its price. GitHub starts one only on
+    `opened`, `synchronize` and `reopened`, whatever types it names. It does not
+    judge again when the base or a label changes, so a green result for the old
+    base, or for a label since taken away, can stay.
+  - The usage must also say that `pull_request_target` is not the remedy. It
+    runs in the context of the base repository's default branch, so the change
+    cannot alter the workflow file, but judging the change there would run its
+    code with that repository's privileges.
+- Known limit, which the usage must state too: a check result belongs to the
+  head commit, and every change request with that head shares it. GitHub's
+  documentation says that a required check goes by the latest run of each
+  workflow on that commit. So a change request that is red against its own base
+  may be satisfied by a later green run that a second change request from the
+  same head earned against another base, with every rule here followed in both
+  runs. A result proves something only about the base it was judged against.
+  - The rule on unprotected bases keeps a throwaway branch from serving as that
+    other base, but only where the action runs. It does not help when the other
+    base is protected too.
+  - To be established when this story is built, and the usage must say what was
+    found: whether a required check on one change request does accept a later
+    green run that another one earned on the same head; and whether the second
+    base can bring its own workflow file, without the checking step, since a
+    `pull_request` run works on the merge of the change and its base.
+    Protection of the workflow file on the first base would not reach that.
+- Known limit, which the usage must state too: some events start no run,
+  whatever the workflow names. The label is no longer valid, but the old result
+  can stay visible until a run reads the current state from the platform. By the
+  rules above a re-run does read it: it fails if the base or the head has
+  changed, and otherwise goes by the labels as they are now. On GitHub the
+  events that start no run are:
+  - a rewritten base branch, for which the `pull_request` event has no type;
+  - a change request pointed at another base, or a label taken away, by a
+    workflow with its own token;
+  - any of the events above while the change request has a merge conflict.
+
+  Whether GitHub starts a run when it changes the base by itself, after the old
+  base branch was deleted, is to be established when this story is built. If it
+  does not, that joins this list. Two more things are to be established then,
+  and the usage must say what was found: which new event carries the current
+  base after the base branch was rewritten, and which result a required check
+  goes by when one head has both a green run and a later one that failed, for
+  the same base. The opposite order, across two bases, is in the limit on shared
+  results above.
+- The action may read the platform it runs on: the base and head of the change
+  request, who opened it, who pushed and authored its commits, when commits
+  were pushed, when its base branch was changed or rewritten, whether that
+  branch is protected, which labels it has now, who set a label and when, and
+  whether that is a person who may maintain the repository. The program never
+  does; what it needs to know it gets as flags (design decision D10).
+- It reports one check: green for exit code 0, red for every other exit code and
+  whenever a rule above makes the action fail. The job summary holds each test,
+  its verdict and its reason, taken from the document, and names the base they
+  were judged against.
 - The logic lives in a script that can be run and tested without the platform.
   Tests cover: a checksum that does not match, each verdict, a run without an
-  answer, a label by the author, a label by someone else.
+  answer, a label by the author, a label by another maintainer, a label by a
+  maintainer who pushed or authored a commit in the change request, a label by
+  a person who may not maintain the repository, a label set by automation, a
+  label that lapsed when the author pushed new commits, a label that lapsed
+  when someone else did, a commit pushed after the label but dated before it,
+  a label applied before the base branch was changed, a label applied before
+  the base branch was rewritten, a label whose age against the last push or the
+  last change of the base branch cannot be established, a re-run of a green run
+  after the change request was pointed at another base branch, a re-run after
+  the base branch was rewritten, a re-run after new commits were pushed, a
+  re-run after the label was taken away, a current base or head that cannot be
+  read, a current base branch that is not protected, a base branch whose
+  protection cannot be read.
 - The workflow that uses the action in this repository lives under `.github/`:
   put its full text in the pull request description for the maintainer to
-  commit.
+  commit. It must name the same event types as the usage in `README.md`. It must
+  use a published version of the action, not the one in the checkout, which is
+  the change's own. The known limits on the workflow file and on shared results
+  hold here too, so the description also says how the maintainer can protect
+  `.github/`, the dismissal of approvals included.
 
 Done when the issue's own test is shown: a change request whose new test does
 not depend on its change gets a red check that names the test. That needs the

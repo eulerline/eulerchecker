@@ -1,6 +1,7 @@
 # Contract
 
-> **Status:** nothing here is built yet.
+> **Status:** built. The tool does what this page says, from a terminal.
+> Running it as a CI check is issue #3.
 
 What a caller can rely on, from this page alone. It follows the shared
 [conventions](https://github.com/eulerline/design/blob/main/conventions.md)
@@ -101,6 +102,11 @@ The trial in issue #4 has to show whether the defaults hold.
 `.eulerline/eulerchecker.json`, read from the **base** commit and never from
 the head or the working tree. A change cannot reconfigure the tool that judges
 it. The caller is responsible for the base being on the protected branch.
+
+The caller is also responsible for the change not being able to alter the
+caller. A workflow file taken from the change can leave the tool out or pass
+it other flags, and the tool cannot notice. See the known limits under
+[Where it runs](../README.md#where-it-runs).
 
 | Setting | Type | Default | Meaning |
 |---|---|---|---|
@@ -219,12 +225,32 @@ resolve is `cannot_falsify` even when an exemption is declared.
 | `tests_only` | `--exempt tests-only` | The change is declared to add or alter tests for behaviour that already exists |
 
 **Who may declare one.** The patterns come from the protected base branch.
-The flag stands for a mark on the change request that the author of the change
-cannot set. The command cannot see the platform, so it takes the flag on
-trust: the caller must pass it only for such a mark, and must never take it
-from a file or a message in the change. Reading the mark is the CI check's job
-(issue #3). A person at a terminal who passes the flag is declaring it
-themselves.
+The flag stands for a mark on the change request. The mark counts only when it
+was set by a person who may maintain the repository and is not an author of
+the change: someone who neither opened the change request nor pushed or
+authored any commit in it. A mark set by an app, a bot or a workflow token
+never counts, because the author may be able to cause it.
+
+Such a mark counts only for the base and head it was set on. It lapses as soon
+as new commits are pushed to the change, whoever pushes them, and has to be set
+again. It lapses in the same way when the change request is pointed at another
+base branch, or when its base branch is rewritten so that the change starts
+from another commit. Either can bring work into the change without a push to
+it. A mark that outlived any of these would exempt work that nobody had looked
+at.
+
+Who set the mark, and whether it is newer than the last push and the last
+change of the base branch, come from the platform's own record. The dates in a
+commit are not such a record: whoever makes the commit sets them. A mark that
+cannot be shown to meet these rules does not count.
+
+The command cannot see the platform, so it takes the flag on trust and checks
+none of this. The caller must pass it only for a mark that is valid for the
+base and head being judged, and must never take it from a file or a message in
+the change. For a change request, that base and head must be the current ones,
+read from the platform when the check runs: the event that started a run may
+be old. Reading the mark is the CI check's job (issue #3). A person at a
+terminal who passes the flag is declaring it themselves.
 
 `--exempt` with any other value is a usage error.
 
@@ -444,8 +470,8 @@ eulerchecker --base "$BASE" --head "$HEAD" --test-command 'no-such-runner greet_
 }
 ```
 
-**Exempt.** A maintainer has marked the change as a refactor, and the caller
-passes that on. Nothing is run. Exit code 0.
+**Exempt.** A maintainer who is not an author of the change has marked it as a
+refactor, and the caller passes that on. Nothing is run. Exit code 0.
 
 ```sh
 eulerchecker --base "$BASE" --head "$HEAD" --exempt no-behaviour-change \
