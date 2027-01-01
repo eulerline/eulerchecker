@@ -364,7 +364,7 @@ none
 #### Routing
 implementer
 
-### [New] STORY-3: Judge the tests a change touches, with commands from the base
+### [Deployed] STORY-3: Judge the tests a change touches, with commands from the base
 
 #### Satisfies
 - REQ-9
@@ -411,7 +411,7 @@ none
 #### Routing
 implementer
 
-### [New] STORY-4: Publish each version as binaries with checksums
+### [Deployed] STORY-4: Publish each version as binaries with checksums
 
 #### Satisfies
 - REQ-10
