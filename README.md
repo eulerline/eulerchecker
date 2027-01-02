@@ -103,7 +103,7 @@ The base branch must be protected, and its `.eulerline/eulerchecker.json` must s
 **The result.** The job is the one check. It is green when every test is falsified or the change is exempt, and red for everything else. The job summary names each test with its verdict and reason, and the base they were judged against. Every rule here and under the exemption marks is checked when a run happens, not in between: an earlier result stays as it was until the next run. In a run, the check is also red, without a verdict, when:
 
 - the program does not match its published checksum, or cannot be fetched;
-- the current base or head of the change request cannot be read, or is not the one the run was started for. The base differs when it is another branch, or when the change now starts from another commit. New commits on the base that leave that commit as it was are not a difference;
+- the current base or head of the change request cannot be read, or is not the one the run was started for. The base differs when it is another branch, or when the base branch cannot be shown to still hold the base commit the run was started for, as after a rewrite. New commits on the base branch are not a difference, also when the change has merged them in: the run judges against the current tip;
 - the configuration where the change starts is not the one at the current tip of the base branch;
 - the checkout does not hold the head itself with its full history and the current tip of the base branch, or the change starts from more than one commit of the base;
 - the base branch is not protected, or GitHub does not say whether it is. A change request stacked on an unprotected branch is red in every run until it is pointed at a protected one.
@@ -148,11 +148,12 @@ Some things the record does not show: a co-author named only in a commit message
   - **Still open:** whether deleting a label from the repository starts a run for the change requests that had it. Until it is known, treat it as an event that starts no run.
   - **Still open:** whether a run starts when GitHub changes the base by itself. It does so for open change requests when [their base branch is deleted after it was merged](https://docs.github.com/en/pull-requests/how-tos/commit-changes/managing-branches-within-your-repository). Until it is known, treat it as an event that starts no run. The next run does not count a mark set before it.
   - **Still open:** which new event carries the current base after the base branch was rewritten. GitHub's API was seen to report the new base on change requests after such a rewrite, which suggests that any of the types above does. If one does not, the check is red, not wrong. A new commit is then the safest event.
-- **Repeating an old run is no way to judge a changed base.** On GitHub a re-run [uses the same commit and ref](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) as the run it repeats. The check reads the current base, head and labels from the platform, and is red when the base or the head is not the one it was started for. It then takes a new event, not another re-run, to get a fresh result.
+- **Repeating an old run is no way to judge a changed base.** On GitHub a re-run [uses the same commit and ref](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) as the run it repeats. The check reads the current base, head and labels from the platform, and is red when the base or the head is not the one it was started for. It then takes a new event, not another re-run, to get a fresh result. A base branch that has only gained commits since is still the same base: the repeated run judges against its current tip.
 - **A later run replaces an earlier one.** When one head has a green run and a later one that failed, for the same base, the later one counts, because [only the latest check suite of each workflow is evaluated](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks). **Still open:** whether repeating an older run makes its result the latest.
 
 <!-- DEFERRED: AB#3 (STORY-3 review: R2, N3; STORY-4 review: M4; STORY-5 review: C1, C2, C3, M5, M6, M7, M8, M9, M10, N2, N3, N4) -->
 <!-- DEFERRED: AB#3 (SR-9, SR-10, P1, P2) -->
+<!-- DEFERRED: AB#20 (C1, M1, M2, M3, M4) -->
 
 ## Questions the contract answers
 

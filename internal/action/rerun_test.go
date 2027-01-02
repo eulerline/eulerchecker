@@ -175,3 +175,165 @@ func TestTheBaseMustBeProtected(t *testing.T) {
 		}
 	})
 }
+
+// @verifies REQ-11
+func TestABaseCommitTheBaseBranchDoesNotHold(t *testing.T) {
+	t.Run("REQ-11: A run that reaches no answer is not a pass - the base commit of the event is not on the base branch", func(t *testing.T) {
+		// Each names the base commit of the event, of a change that would pass.
+		for name, named := range map[string]func(c *change) string{
+			"a rewrite dropped it, and the change starts where it did": func(c *change) string {
+				old := c.platform.baseSHA
+				dropped := c.onBase(old, "dropped")
+				c.platform.baseUpdated("push", old, dropped)
+				c.platform.baseUpdated("force_push", dropped, c.onBase(old, "instead"))
+				return dropped
+			},
+			// The platform could say that the change starts where it did.
+			"the checkout does not hold it": func(c *change) string {
+				gone := strings.Repeat("d", 40)
+				c.platform.mergeBases = map[string]string{gone: c.platform.baseSHA}
+				return gone
+			},
+			"it is a name, not a commit": func(c *change) string { return "main" },
+			// The change starts where it did here too.
+			"the base branch was set back to before it": func(c *change) string {
+				old := c.platform.baseSHA
+				dropped := c.onBase(old, "dropped")
+				c.platform.baseUpdated("push", old, dropped)
+				c.git("push", "-q", "-f", "origin", old+":refs/heads/main")
+				c.platform.baseUpdated("force_push", dropped, old)
+				return dropped
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				c := proven(t)
+				base := named(c)
+				c.started = c.platform.pullRequest()
+				c.started["base"].(map[string]any)["sha"] = base
+
+				c.run(synchronized).noVerdict(t, "the base commit this run was started for")
+			})
+		}
+	})
+}
+
+// takesIn merges a commit of the base into the change, and pushes the merge.
+func takesIn(c *change, sha string) {
+	c.t.Helper()
+	before := c.platform.headSHA
+	c.git("merge", "-q", "--no-ff", "-m", "merge main", sha)
+	head := c.git("rev-parse", "HEAD")
+	c.platform.commits = append(c.platform.commits, commit{head, author, author, "merge main", start})
+	c.platform.pushed(author, before, head)
+}
+
+// startedWith makes the next run one that was started with this base commit.
+func startedWith(c *change, base string) {
+	c.started = c.platform.pullRequest()
+	c.started["base"].(map[string]any)["sha"] = base
+}
+
+// from checks that the summary says which commit the tests were judged from.
+func (o outcome) from(t *testing.T, sha string) {
+	t.Helper()
+	if !strings.Contains(o.summary, "from commit "+sha) {
+		t.Errorf("the summary does not say the change was judged from %s:\n%s", sha, o.shown)
+	}
+}
+
+// partlyMerged is a change that has taken in the first of three commits its
+// base gained.
+func partlyMerged(t *testing.T) (c *change, older, taken, between string) {
+	t.Helper()
+	c = proven(t)
+	older = c.platform.baseSHA
+	taken = c.onBase(older, "one")
+	c.platform.baseUpdated("push", older, taken)
+	between = c.onBase(taken, "two")
+	c.platform.baseUpdated("push", taken, between)
+	c.platform.baseUpdated("push", between, c.onBase(between, "three"))
+	takesIn(c, taken)
+	return c, older, taken, between
+}
+
+// @verifies REQ-11
+func TestARunStartedBehindABaseThatIsPartlyMerged(t *testing.T) {
+	t.Run("REQ-11: The Reviewer sees the verdict on the change request - the change has merged part of what the base branch gained since", func(t *testing.T) {
+		c, older, taken, _ := partlyMerged(t)
+		startedWith(c, older)
+
+		o := c.run(synchronized)
+
+		if !o.passes {
+			t.Errorf("the check fails:\n%s", o.shown)
+		}
+		o.names(t, "greet_test.sh", "falsified", "failed_without_change")
+		o.from(t, taken)
+	})
+}
+
+// The base commit of the event is held against the tip of the base branch, not
+// against where the change starts.
+func TestARunStartedWithABaseCommitTheChangeHasNotTakenIn(t *testing.T) {
+	c, _, taken, between := partlyMerged(t)
+	startedWith(c, between)
+
+	o := c.run(synchronized)
+
+	if !o.passes {
+		t.Errorf("the check fails:\n%s", o.shown)
+	}
+	o.from(t, taken)
+}
+
+// A base branch that has taken in commits of the change moves where the change
+// starts. A run started before that judges from the later commit, and the marks
+// lapse as they do for any other run.
+func TestARunStartedBeforeTheBaseTookCommitsOfTheChange(t *testing.T) {
+	// taken is a change of two commits whose base branch took the first, and
+	// then gained another. The run was started before that.
+	taken := func(t *testing.T, markedFirst bool) (*change, string) {
+		t.Helper()
+		c := unproven(t)
+		older, first := c.platform.baseSHA, c.platform.headSHA
+		c.push(author, author, "more", start, map[string]string{"later.sh": "x\n", "later_test.sh": "true\n"})
+		if markedFirst {
+			c.platform.marked(maintainer, noBehaviourMark, false)
+		}
+		c.git("push", "-q", "origin", first+":refs/heads/main")
+		c.platform.baseUpdated("push", older, first)
+		c.platform.baseUpdated("push", first, c.onBase(first, "more"))
+		if !markedFirst {
+			c.platform.marked(maintainer, noBehaviourMark, false)
+		}
+		startedWith(c, older)
+		return c, first
+	}
+	t.Run("a mark from before lapses", func(t *testing.T) {
+		c, first := taken(t, true)
+
+		o := c.run(synchronized)
+
+		if o.passes {
+			t.Errorf("the check passes:\n%s", o.shown)
+		}
+		if !strings.Contains(plain(o.summary), plain(movedSince)) {
+			t.Errorf("want the label refused because %q:\n%s", movedSince, o.shown)
+		}
+		o.names(t, "later_test.sh", "not_falsified", "passed_without_change")
+		o.from(t, first)
+		if strings.Contains(o.judged, "shape_test.sh") {
+			t.Errorf("a test the base branch already holds was judged: %q", o.judged)
+		}
+	})
+	t.Run("a mark set since counts", func(t *testing.T) {
+		c, _ := taken(t, false)
+
+		o := c.run(relabeled)
+
+		if !o.passes || o.judged != "" {
+			t.Errorf("the mark did not count:\n%s", o.shown)
+		}
+		o.names(t, "later_test.sh", "exempt", "no_behaviour_change")
+	})
+}

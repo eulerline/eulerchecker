@@ -125,3 +125,82 @@ func TestARunWithoutAnAnswer(t *testing.T) {
 		}
 	})
 }
+
+// mergedBase is a change request that has taken in a commit its base gained,
+// and a run that was started with the base commit from before it.
+func mergedBase(t *testing.T, files map[string]string, mark string) (*change, trigger) {
+	t.Helper()
+	c := opened(t, files)
+	older := c.platform.baseSHA
+	newer := c.onBase(older, "more")
+	c.platform.baseUpdated("push", older, newer)
+	before := c.platform.headSHA
+	c.git("merge", "-q", "--no-ff", "-m", "merge main", newer)
+	head := c.git("rev-parse", "HEAD")
+	c.platform.commits = append(c.platform.commits, commit{head, author, author, "merge main", start})
+	c.platform.pushed(author, before, head)
+	event := synchronized
+	if mark != "" {
+		c.platform.marked(maintainer, mark, false)
+		event = trigger{"labeled", mark}
+	}
+	c.started = c.platform.pullRequest()
+	c.started["base"].(map[string]any)["sha"] = older
+	return c, event
+}
+
+// @verifies REQ-11
+func TestTheVerdictOfARunStartedWithAnOlderBaseCommit(t *testing.T) {
+	t.Run("REQ-11: The Reviewer sees the verdict on the change request - the run was started with an older base commit", func(t *testing.T) {
+		const greeting = "greet() { echo hello; }\n"
+		type named struct{ test, verdict, reason string }
+		depends := named{"greet_test.sh", "falsified", "failed_without_change"}
+		for _, example := range []struct {
+			result string
+			files  map[string]string
+			mark   string
+			passes bool
+			tests  []named
+		}{
+			{
+				result: "falsified",
+				files:  map[string]string{"greet.sh": greeting, "greet_test.sh": dependsOnTheChange},
+				passes: true,
+				tests:  []named{depends},
+			},
+			{
+				result: "exempt",
+				files:  map[string]string{"greet.sh": "greet() { echo \"hi\"; }\n", "shape_test.sh": passesWithout},
+				mark:   noBehaviourMark,
+				passes: true,
+				tests:  []named{{"shape_test.sh", "exempt", "no_behaviour_change"}},
+			},
+			{
+				result: "not falsified",
+				files: map[string]string{"greet.sh": greeting,
+					"greet_test.sh": dependsOnTheChange, "shape_test.sh": passesWithout},
+				tests: []named{depends, {"shape_test.sh", "not_falsified", "passed_without_change"}},
+			},
+			{
+				result: "cannot falsify",
+				files: map[string]string{"greet.sh": greeting,
+					"greet_test.sh": dependsOnTheChange, "broken_test.sh": "false\n"},
+				tests: []named{depends, {"broken_test.sh", "cannot_falsify", "fails_at_head"}},
+			},
+		} {
+			t.Run(example.result, func(t *testing.T) {
+				c, event := mergedBase(t, example.files, example.mark)
+
+				o := c.run(event)
+
+				if o.passes != example.passes {
+					t.Errorf("the check passes: %v, want %v\n%s", o.passes, example.passes, o.shown)
+				}
+				o.oneCheck(t)
+				for _, n := range example.tests {
+					o.names(t, n.test, n.verdict, n.reason)
+				}
+			})
+		}
+	})
+}
