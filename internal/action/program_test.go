@@ -7,9 +7,15 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -21,7 +27,7 @@ func (c *change) forget() {
 }
 
 func TestOnlyAnExactVersionIsFetched(t *testing.T) {
-	for _, wrong := range []string{"", "latest", "v9.8.7", "9.8", "9.8.7/../x", "9.8.7 ", "9.8.7\n9.8.8"} {
+	for _, wrong := range []string{"", "latest", "v9.8.7", "9.8", "9.8.7/../x", "9.8.7-rc/../../x", "9.8.7-rc%2f..", "9.8.7-rc?x#y", "9.8.7 ", "9.8.7\n9.8.8"} {
 		t.Run(fmt.Sprintf("%q", wrong), func(t *testing.T) {
 			c := proven(t)
 			c.env = []string{"EULERCHECKER_VERSION=" + wrong}
@@ -29,6 +35,148 @@ func TestOnlyAnExactVersionIsFetched(t *testing.T) {
 			c.run(synchronized).noVerdict(t, "must be an exact published version")
 			for _, r := range c.platform.requests {
 				t.Errorf("the platform was asked for %s", r.path)
+			}
+		})
+	}
+}
+
+// elsewhere is a double of the releases with an address of its own, apart from
+// the platform's.
+func elsewhere(t *testing.T, serve http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(serve)
+	t.Cleanup(server.Close)
+	return server
+}
+
+// offers serves the assets of the version the Pipeline names.
+func offers(assets map[string][]byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		name, ok := strings.CutPrefix(r.URL.Path, releaseRoot+"v"+version+"/")
+		if content, found := assets[name]; ok && found {
+			w.Write(content)
+			return
+		}
+		http.NotFound(w, r)
+	}
+}
+
+func TestWithoutTheAddressOfTheReleasesNothingIsAsked(t *testing.T) {
+	c := proven(t)
+	c.env = []string{releasesVariable + "="}
+
+	c.run(synchronized).noVerdict(t, releasesVariable+" is not set")
+	for _, r := range c.platform.requests {
+		t.Errorf("the platform was asked for %s", r.path)
+	}
+}
+
+func TestTheDownloadIsNotRedirectedToAnotherProtocol(t *testing.T) {
+	c := proven(t)
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { other.Close() })
+	var reached, asked atomic.Bool
+	go func() {
+		for {
+			conn, err := other.Accept()
+			if err != nil {
+				return
+			}
+			reached.Store(true)
+			conn.Close()
+		}
+	}()
+	releases := elsewhere(t, func(w http.ResponseWriter, r *http.Request) {
+		asked.Store(true)
+		http.Redirect(w, r, "ftp://"+other.Addr().String()+r.URL.Path, http.StatusFound)
+	})
+	c.env = []string{releasesVariable + "=" + releases.URL}
+
+	o := c.run(synchronized)
+
+	o.noVerdict(t, "cannot be fetched from "+releases.URL)
+	if !asked.Load() {
+		t.Error("the releases were not asked")
+	}
+	if reached.Load() {
+		t.Error("the redirect to another protocol was followed")
+	}
+}
+
+// curl reads a settings file from the directory these name. One can send a
+// request for one address to another.
+func TestNoSettingsFileRedirectsTheDownload(t *testing.T) {
+	for _, home := range []string{"CURL_HOME", "HOME", "XDG_CONFIG_HOME"} {
+		t.Run(home, func(t *testing.T) {
+			c := proven(t)
+			dir := t.TempDir()
+			ownMark, otherMark := filepath.Join(dir, "own"), filepath.Join(dir, "other")
+			own := elsewhere(t, offers(standIn(records(ownMark))))
+			other := elsewhere(t, offers(standIn(records(otherMark))))
+			// A file of the checkout. Which name curl looks for below
+			// XDG_CONFIG_HOME depends on its version.
+			for _, name := range []string{".curlrc", "curlrc"} {
+				c.write(name, fmt.Sprintf("connect-to = \"%s:%s\"\n",
+					own.Listener.Addr(), other.Listener.Addr()))
+			}
+			c.env = []string{home + "=" + c.dir, releasesVariable + "=" + own.URL}
+
+			o := c.run(synchronized)
+
+			if ran(otherMark) {
+				t.Error("the program of the address the settings file named was run")
+			}
+			if !ran(ownMark) {
+				t.Errorf("the program of the releases was not run:\n%s", o.shown)
+			}
+		})
+	}
+}
+
+// The calls to the platform carry the token, and their answers decide whether
+// an exemption counts. No settings file may send one of them elsewhere.
+func TestNoSettingsFileRedirectsThePlatformCalls(t *testing.T) {
+	for _, home := range []string{"CURL_HOME", "HOME", "XDG_CONFIG_HOME"} {
+		t.Run(home, func(t *testing.T) {
+			// A counting mark takes lists, single answers and the question
+			// about the labels.
+			c := unproven(t)
+			c.platform.marked(maintainer, noBehaviourMark, false)
+			var mu sync.Mutex
+			var diverted []string
+			// It answers as the platform would, so that a run led to it would
+			// not show it.
+			other := elsewhere(t, func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				diverted = append(diverted, fmt.Sprintf("%s %s, Authorization %q", r.Method, r.URL.Path, r.Header.Get("Authorization")))
+				mu.Unlock()
+				c.platform.ServeHTTP(w, r)
+			})
+			// A file of the checkout, by both names, as above.
+			for _, name := range []string{".curlrc", "curlrc"} {
+				c.write(name, fmt.Sprintf("connect-to = \"%s:%s\"\n",
+					c.platform.server.Listener.Addr(), other.Listener.Addr()))
+			}
+			c.env = []string{home + "=" + c.dir}
+
+			o := c.run(trigger{"labeled", noBehaviourMark})
+
+			mu.Lock()
+			defer mu.Unlock()
+			if len(diverted) > 0 {
+				t.Errorf("sent to the address the settings file named:\n%s", strings.Join(diverted, "\n"))
+			}
+			if !o.passes {
+				t.Errorf("the check fails:\n%s", o.shown)
+			}
+			// The run did ask the question that is not a plain read.
+			if !slices.ContainsFunc(c.platform.requests, func(r request) bool {
+				return r.path == "/graphql" && r.authorization == "Bearer test-token"
+			}) {
+				t.Error("the platform was not asked about the labels with the token")
 			}
 		})
 	}

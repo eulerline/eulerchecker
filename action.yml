@@ -29,3 +29,7 @@ runs:
         EULERCHECKER_NO_BEHAVIOUR_CHANGE_LABEL: ${{ inputs.no-behaviour-change-label }}
         EULERCHECKER_TESTS_ONLY_LABEL: ${{ inputs.tests-only-label }}
         GITHUB_TOKEN: ${{ inputs.token }}
+        # Where this project's releases are. It is written here and is no input:
+        # the server the job runs on may be another one, where this project's
+        # name can belong to someone else.
+        EULERCHECKER_RELEASES_SERVER: https://github.com

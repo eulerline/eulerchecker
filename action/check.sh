@@ -20,9 +20,13 @@
 #   GITHUB_TOKEN                            only ever used to read. The code of
 #                                           the change may get at it, so it must
 #                                           be the job's own read-only token
+# From action.yml itself, never from the workflow:
+#   EULERCHECKER_RELEASES_SERVER            where this project's releases are.
+#                                           The program is fetched from there,
+#                                           wherever the job runs
 # From GitHub Actions:
 #   GITHUB_EVENT_NAME GITHUB_EVENT_PATH GITHUB_REPOSITORY GITHUB_API_URL
-#   GITHUB_GRAPHQL_URL GITHUB_SERVER_URL GITHUB_STEP_SUMMARY RUNNER_TEMP
+#   GITHUB_GRAPHQL_URL GITHUB_STEP_SUMMARY RUNNER_TEMP
 #
 # It needs git, curl, jq, and sha256sum or shasum.
 
@@ -93,11 +97,13 @@ fail() {
 
 # ask reads one answer of the platform into a file, and its headers beside it.
 # The rest of its arguments are curl's. The token is not put on a command line.
+# As for the download, curl reads no settings file, which could send the request
+# and the token elsewhere: -q has to come first. -K - still reads the header.
 ask() {
 	answer=$1
 	shift
 	printf 'header = "Authorization: Bearer %s"\n' "$token" |
-		curl -K - -fsS --proto "=${GITHUB_API_URL%%:*}" --retry 2 --max-time 60 \
+		curl -q -K - -fsS --proto "=${GITHUB_API_URL%%:*}" --retry 2 --max-time 60 \
 			-H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
 			-D "$work/headers" -o "$answer" "$@"
 }
@@ -294,7 +300,7 @@ counts() {
 for tool in git curl; do
 	command -v "$tool" >/dev/null || fail "$tool is missing on this runner."
 done
-for name in GITHUB_EVENT_PATH GITHUB_REPOSITORY GITHUB_API_URL GITHUB_SERVER_URL; do
+for name in GITHUB_EVENT_PATH GITHUB_REPOSITORY GITHUB_API_URL EULERCHECKER_RELEASES_SERVER; do
 	eval "value=\${$name:-}"
 	# shellcheck disable=SC2154 # set by the line above
 	[ -n "$value" ] || fail "$name is not set."
@@ -380,11 +386,13 @@ aarch64 | arm64) arch=arm64 ;;
 *) fail 'There is no program for this processor. amd64 and arm64 are supported.' ;;
 esac
 program=eulerchecker_${os}_$arch
+from=$EULERCHECKER_RELEASES_SERVER/$source/releases/download/v$version
 for asset in "$program" checksums.txt; do
-	curl -fsSL --proto "=${GITHUB_SERVER_URL%%:*}" --proto-redir "=${GITHUB_SERVER_URL%%:*}" \
-		--retry 2 --max-time 300 -o "$work/$asset" \
-		"$GITHUB_SERVER_URL/$source/releases/download/v$version/$asset" ||
-		fail "$asset of version $version cannot be fetched."
+	# -q, which has to come first, keeps curl from reading a settings file,
+	# which could send the request elsewhere.
+	curl -q -fsSL --proto "=${from%%:*}" --proto-redir "=${from%%:*}" \
+		--retry 2 --max-time 300 -o "$work/$asset" "$from/$asset" ||
+		fail "$asset of version $version cannot be fetched from $from/$asset."
 done
 published=$(awk -v name="$program" '$2 == name || $2 == "*" name { print $1 }' "$work/checksums.txt")
 [ -n "$published" ] || fail "Version $version has no published checksum for $program, so it was not run."
