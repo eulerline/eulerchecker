@@ -1,6 +1,6 @@
 # What mark.jq and check.sh both ask of the platform's record of a branch: a
 # list of updates, newest first, each with what the branch was at before and
-# after it.
+# after it. check.sh puts this text in front of the programs that use it.
 
 # Times are compared as text, which holds only when all have this one form.
 def is_time: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z");

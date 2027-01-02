@@ -38,7 +38,7 @@ import (
 const (
 	checkScript     = "action/check.sh"
 	markRules       = "action/mark.jq"   // read by the script beside it
-	recordRules     = "action/record.jq" // read by both
+	recordRules     = "action/record.jq" // the same
 	version         = "9.8.7"
 	noBehaviourMark = "no behaviour change"
 	testsOnlyMark   = "tests only"

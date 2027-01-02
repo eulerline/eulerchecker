@@ -2,7 +2,10 @@
 # Judges the tests of a change request. Run by action.yml in a checkout of the
 # head of the change request, with its full history:
 #
-#   sh action/check.sh
+#   sh <where the action is>/action/check.sh
+#
+# That checkout is the change's own, so no rule may come from a file in it. The
+# script reads its rules only from its own directory, by absolute path.
 #
 # It fetches one exact version of the program, runs it only if it matches its
 # published checksum, and exits 0 only for the results falsified and exempt.
@@ -57,6 +60,22 @@ work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/eulerchecker.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+command -v jq >/dev/null || {
+	echo '::error title=Eulerchecker::No verdict: jq is missing on this runner.'
+	exit 1
+}
+
+# jq also loads definitions nobody asked for: .jq or jq/main.jq in HOME, and in
+# the working directory if HOME is empty. Without HOME it looks for none. An
+# include or import would be looked up in the working directory first, whatever
+# -L says, so no program here has one.
+jq() {
+	(
+		unset HOME
+		exec jq "$@"
+	)
+}
 
 summarize() {
 	[ -z "${GITHUB_STEP_SUMMARY:-}" ] || cat >>"$GITHUB_STEP_SUMMARY"
@@ -217,7 +236,7 @@ counts() {
 		mv "$work/whole_record" "$work/record"
 	fi
 	why='the record of the change request cannot be read'
-	jq -L "$here" --arg label "$1" -f "$here/mark.jq" "$work/record" >"$work/mark" || return 1
+	jq --arg label "$1" "$record_rules$newline$mark_rules" "$work/record" >"$work/mark" || return 1
 	why=$(jq -r '.why // empty' "$work/mark")
 	[ -z "$why" ] || return 1
 
@@ -238,8 +257,7 @@ counts() {
 		query: "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { labels(first: 100) { nodes { name updatedAt } } } } }",
 		variables: ($repo | split("/") | {owner: .[0], name: .[1], number: $number})}' >"$work/query" || return 1
 	ask "$work/labels" --data-binary "@$work/query" "${GITHUB_GRAPHQL_URL:-}" || return 1
-	edited=$(jq -L "$here" -er --arg label "$1" --arg at "$set_at" '
-		include "record";
+	edited=$(jq -er --arg label "$1" --arg at "$set_at" "$record_rules"'
 		if .errors then error("not answered") else .data.repository.pullRequest.labels.nodes end
 		| map(select((.name | ascii_downcase) == ($label | ascii_downcase)))
 		| if length != 1 or (.[0].updatedAt | is_time | not) then error("not said")
@@ -252,8 +270,7 @@ counts() {
 	why='whether the base branch was rewritten after it was applied cannot be established'
 	activity "$GITHUB_REPOSITORY" "$base_ref" "$work/base_activity" "$set_at" || return 1
 	# The record must reach from the tip back to before the mark without a gap.
-	began=$(jq -L "$here" -er --arg at "$set_at" --arg tip "$tip" '
-		include "record";
+	began=$(jq -er --arg at "$set_at" --arg tip "$tip" "$record_rules"'
 		if unbroken | not then error("a gap, or nothing recorded")
 		elif .[0].after != $tip then error("the record is behind")
 		elif .[-1].timestamp >= $at then error("it does not go back far enough")
@@ -271,10 +288,9 @@ counts() {
 	fi
 }
 
-command -v jq >/dev/null || {
-	echo '::error title=Eulerchecker::No verdict: jq is missing on this runner.'
-	exit 1
-}
+{
+	record_rules=$(cat "$here/record.jq") && mark_rules=$(cat "$here/mark.jq")
+} || fail 'The rules of the check cannot be read.'
 for tool in git curl; do
 	command -v "$tool" >/dev/null || fail "$tool is missing on this runner."
 done

@@ -10,8 +10,9 @@
 #   output  {at, login} when everything here holds, otherwise {why}
 #
 # What cannot be established does not count, so anything missing ends in {why}.
-
-include "record";
+#
+# check.sh puts the text of record.jq in front of this one. It is not included
+# by name: jq would look for it in the change first.
 
 def need(condition; $why): if condition then . else error($why) end;
 def is_id: type == "number";
