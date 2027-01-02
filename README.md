@@ -152,6 +152,7 @@ Some things the record does not show: a co-author named only in a commit message
 - **A later run replaces an earlier one.** When one head has a green run and a later one that failed, for the same base, the later one counts, because [only the latest check suite of each workflow is evaluated](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks). **Still open:** whether repeating an older run makes its result the latest.
 
 <!-- DEFERRED: AB#3 (STORY-3 review: R2, N3; STORY-4 review: M4; STORY-5 review: C1, C2, C3, M5, M6, M7, M8, M9, M10, N2, N3, N4) -->
+<!-- DEFERRED: AB#3 (SR-9, SR-10, P1, P2) -->
 
 ## Questions the contract answers
 
