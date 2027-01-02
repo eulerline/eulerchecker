@@ -19,7 +19,7 @@ const (
 	unknownRewrite = "whether the base branch was rewritten after it was applied cannot be established"
 	incomplete     = "the platform's record does not say who pushed every commit, and when"
 	noStart        = "the record of the pushes does not go back to the start of the change"
-	theyPushed     = "the person who applied it pushed to the change request"
+	theyPushed     = "the person who applied it pushed to the branch of the change request"
 )
 
 // onBase is a new commit on top of another that changes nothing.
@@ -122,6 +122,7 @@ func TestChangesOfTheBaseAndAMark(t *testing.T) {
 	t.Run("the base was at a commit that is gone, and the platform knows it", func(t *testing.T) {
 		c := marked(t)
 		c.platform.mergeBases = map[string]string{gone: c.platform.baseSHA}
+		c.platform.records[0].after = gone
 		c.platform.baseUpdated("push", gone, c.platform.baseSHA)
 
 		c.run(synchronized).counted(t)
@@ -129,12 +130,14 @@ func TestChangesOfTheBaseAndAMark(t *testing.T) {
 	t.Run("the base was at a commit from which the change started elsewhere", func(t *testing.T) {
 		c := marked(t)
 		c.platform.mergeBases = map[string]string{gone: strings.Repeat("e", 40)}
+		c.platform.records[0].after = gone
 		c.platform.baseUpdated("push", gone, c.platform.baseSHA)
 
 		c.run(synchronized).refused(t, movedSince)
 	})
 	t.Run("the base was at a commit nobody can look up", func(t *testing.T) {
 		c := marked(t)
+		c.platform.records[0].after = gone
 		c.platform.baseUpdated("push", gone, c.platform.baseSHA)
 
 		c.run(synchronized).refused(t, unknownRewrite)

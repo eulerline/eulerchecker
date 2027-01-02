@@ -37,7 +37,8 @@ import (
 
 const (
 	checkScript     = "action/check.sh"
-	markRules       = "action/mark.jq" // read by the script beside it
+	markRules       = "action/mark.jq"   // read by the script beside it
+	recordRules     = "action/record.jq" // read by both
 	version         = "9.8.7"
 	noBehaviourMark = "no behaviour change"
 	testsOnlyMark   = "tests only"
@@ -79,7 +80,7 @@ func theCheck(t *testing.T) string {
 	script := filepath.Join(sourceRoot(t), checkScript)
 	// Reading the script and its rules here also makes go test's cache depend
 	// on them.
-	for _, path := range []string{script, filepath.Join(sourceRoot(t), markRules)} {
+	for _, path := range []string{script, filepath.Join(sourceRoot(t), markRules), filepath.Join(sourceRoot(t), recordRules)} {
 		if _, err := os.ReadFile(path); err != nil {
 			t.Fatalf("the Pipeline has no way to run the check on a change request: %v", err)
 		}
@@ -152,6 +153,9 @@ const (
 	passesWithout      = ". ./greet.sh; [ -n \"$(greet)\" ]\n"
 )
 
+// none is the id the platform gives for no commit.
+var none = strings.Repeat("0", 40)
+
 // opened is a change request the Author has opened: the base says how shell
 // tests are run, and the files are what the Author's commit writes.
 func opened(t *testing.T, files map[string]string) *change {
@@ -169,7 +173,7 @@ func opened(t *testing.T, files map[string]string) *change {
 	c.git("config", "user.name", "test")
 	c.write("greet.sh", "greet() { echo hi; }\n")
 	c.write(configFile, testCommand(t, `echo "$1" >>'`+c.judged+`'; sh "$1"`))
-	c.platform.baseSHA = c.commit("base", start.Add(-time.Hour))
+	c.platform.baseUpdated("branch_creation", none, c.commit("base", start.Add(-time.Hour)))
 	origin := filepath.Join(top, "origin.git")
 	c.git("clone", "-q", "--bare", c.dir, origin)
 	c.git("remote", "add", "origin", origin)

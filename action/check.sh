@@ -14,17 +14,36 @@
 #   EULERCHECKER_VERSION                    the version, without the "v"
 #   EULERCHECKER_NO_BEHAVIOUR_CHANGE_LABEL  the labels that mark an exemption;
 #   EULERCHECKER_TESTS_ONLY_LABEL           empty or unset turns one off
-#   GITHUB_TOKEN                            only ever used to read
+#   GITHUB_TOKEN                            only ever used to read. The code of
+#                                           the change may get at it, so it must
+#                                           be the job's own read-only token
 # From GitHub Actions:
 #   GITHUB_EVENT_NAME GITHUB_EVENT_PATH GITHUB_REPOSITORY GITHUB_API_URL
-#   GITHUB_SERVER_URL GITHUB_STEP_SUMMARY RUNNER_TEMP
+#   GITHUB_GRAPHQL_URL GITHUB_SERVER_URL GITHUB_STEP_SUMMARY RUNNER_TEMP
 #
 # It needs git, curl, jq, and sha256sum or shasum.
 
 set -eu
 
+# What a process was started with stays readable in its environment, whatever it
+# unsets later. So the script starts itself again without the token and reads it
+# from an open file. This does not hide the token from code that sets out to
+# find it; README.md says so.
+if [ "${1:-}" != --token-on-3 ]; then
+	unset token
+	token=${GITHUB_TOKEN:-}
+	unset GITHUB_TOKEN GH_TOKEN
+	exec 3<<-END
+		$token
+	END
+	exec sh "$0" --token-on-3
+fi
+IFS= read -r token <&3 || token=''
+exec 3<&-
+
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 source=eulerline/eulerchecker
+config=.eulerline/eulerchecker.json
 again='It takes a new event to judge it, for example a new commit or a label set or taken away. Repeating this run does not help.'
 newline='
 '
@@ -53,18 +72,23 @@ fail() {
 	exit 1
 }
 
-# get reads one answer of the platform into a file, and its headers beside it.
-# The token goes only to the platform's own address, and is not put on a
-# command line.
-get() {
-	case $1 in
-	"$GITHUB_API_URL"/*) ;;
-	*) return 1 ;;
-	esac
-	printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN" |
+# ask reads one answer of the platform into a file, and its headers beside it.
+# The rest of its arguments are curl's. The token is not put on a command line.
+ask() {
+	answer=$1
+	shift
+	printf 'header = "Authorization: Bearer %s"\n' "$token" |
 		curl -K - -fsS --proto "=${GITHUB_API_URL%%:*}" --retry 2 --max-time 60 \
 			-H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
-			-D "$work/headers" -o "$2" "$1"
+			-D "$work/headers" -o "$answer" "$@"
+}
+
+# get asks for an address. The token goes only to the platform's own.
+get() {
+	case $1 in
+	"$GITHUB_API_URL"/*) ask "$2" "$1" ;;
+	*) return 1 ;;
+	esac
 }
 
 # list reads a list of the platform into a file, all pages of it. Given a time,
@@ -90,15 +114,41 @@ list() {
 }
 
 # activity reads what the platform recorded for one branch of a repository,
-# newest first.
+# newest first. An entry that does not say which branch it is about could be one
+# that is missing here, so the record then counts as unreadable.
 activity() {
 	ref=refs/heads/$2
 	list "$GITHUB_API_URL/repos/$1/activity?per_page=100&ref=$(encode "$ref")" "$work/activity" "${4:-}" || return 1
-	jq --arg ref "$ref" 'map(select(.ref == $ref))' "$work/activity" >"$3"
+	jq -e --arg ref "$ref" 'if all(.[]; .ref | type == "string") then map(select(.ref == $ref))
+		else error("an entry names no branch") end' "$work/activity" >"$3" 2>/dev/null
 }
 
 encode() {
 	jq -rn --arg v "$1" '$v | @uri'
+}
+
+# is_id tells whether a text is a full commit id, and not a name that git would
+# look up, or nothing at all.
+is_id() {
+	case $1 in
+	*[!0-9a-f]*) return 1 ;;
+	esac
+	[ "${#1}" -eq "${#head}" ]
+}
+
+# is_none tells whether an id is the one the platform gives for no commit, as
+# before a branch is created.
+is_none() {
+	case $1 in
+	*[!0]*) return 1 ;;
+	esac
+	is_id "$1"
+}
+
+# config_at prints which content the configuration has at a commit, and nothing
+# if it has none.
+config_at() {
+	git ls-tree --full-tree "$1" -- "$config"
 }
 
 # start_of prints the commit the change starts from when its base branch is at
@@ -106,6 +156,7 @@ encode() {
 # can be more than one. A commit the checkout does not hold is looked up on the
 # platform.
 start_of() {
+	is_id "$1" || return 1
 	if git cat-file -e "$1^{commit}" 2>/dev/null; then
 		git merge-base --all "$1" "$head"
 	else
@@ -117,7 +168,7 @@ start_of() {
 # in_base tells whether a commit is one the change starts from or something
 # before it, and so no part of the change.
 in_base() {
-	git merge-base --is-ancestor "$1" "$start" 2>/dev/null
+	is_id "$1" && git merge-base --is-ancestor "$1" "$start" 2>/dev/null
 }
 
 # consider passes on an exemption if its label is on the change request and
@@ -148,30 +199,25 @@ counts() {
 		head_repo=$(jq -er '.head.repo.full_name | strings' "$work/pull") || return 1
 		head_ref=$(jq -er '.head.ref | strings' "$work/pull") || return 1
 		activity "$head_repo" "$head_ref" "$work/all_pushes" || return 1
-		# The pushes that brought the change are those since the branch was
-		# created, or last held nothing but commits of the base.
-		jq -r '.[].before' "$work/all_pushes" >"$work/befores"
-		pushes=0
-		whole=''
-		while read -r before; do
-			pushes=$((pushes + 1))
-			case $before in
-			*[!0]*) in_base "$before" || continue ;;
-			esac
-			whole=yes
-			break
-		done <"$work/befores"
+		# The record is whole when its oldest push created the branch, or started
+		# from a commit of the base. A newer push that did so ends nothing: the
+		# branch may have held the same commits before.
 		why='the record of the pushes does not go back to the start of the change'
-		[ -n "$whole" ] || return 1
+		oldest=$(jq -er '.[-1].before | strings' "$work/all_pushes") || return 1
+		is_none "$oldest" || in_base "$oldest" || return 1
 		why='the record of the change request cannot be read'
-		jq -n --argjson pushes "$pushes" --slurpfile pull "$work/pull" --slurpfile events "$work/events" \
-			--slurpfile commits "$work/commits" --slurpfile all "$work/all_pushes" \
-			'{pull: $pull[0], events: $events[0], commits: $commits[0], pushes: $all[0][:$pushes]}' \
+		jq -r 'map(.after | strings) | unique[]' "$work/all_pushes" >"$work/pushed" || return 1
+		while read -r commit; do
+			if in_base "$commit"; then echo "$commit"; fi
+		done <"$work/pushed" >"$work/based"
+		jq -n --slurpfile pull "$work/pull" --slurpfile events "$work/events" --slurpfile commits "$work/commits" \
+			--slurpfile pushes "$work/all_pushes" --rawfile based "$work/based" \
+			'{pull: $pull[0], events: $events[0], commits: $commits[0], pushes: $pushes[0], based: ($based | split("\n"))}' \
 			>"$work/whole_record" || return 1
 		mv "$work/whole_record" "$work/record"
 	fi
 	why='the record of the change request cannot be read'
-	jq --arg label "$1" -f "$here/mark.jq" "$work/record" >"$work/mark" || return 1
+	jq -L "$here" --arg label "$1" -f "$here/mark.jq" "$work/record" >"$work/mark" || return 1
 	why=$(jq -r '.why // empty' "$work/mark")
 	[ -z "$why" ] || return 1
 
@@ -184,17 +230,38 @@ counts() {
 	jq -e '.role_name == "admin" or .role_name == "maintain" or .permission == "admin"' \
 		"$work/permission" >/dev/null || return 1
 
+	# Anyone with write access can rename a label. Whichever name the record then
+	# gives for an old mark, it may be that of a label applied for another reason.
+	# So a label that was edited since does not count, whatever was edited.
+	why='whether the label was renamed after it was applied cannot be established'
+	jq -n --arg repo "$GITHUB_REPOSITORY" --argjson number "$number" '{
+		query: "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { labels(first: 100) { nodes { name updatedAt } } } } }",
+		variables: ($repo | split("/") | {owner: .[0], name: .[1], number: $number})}' >"$work/query" || return 1
+	ask "$work/labels" --data-binary "@$work/query" "${GITHUB_GRAPHQL_URL:-}" || return 1
+	edited=$(jq -L "$here" -er --arg label "$1" --arg at "$set_at" '
+		include "record";
+		if .errors then error("not answered") else .data.repository.pullRequest.labels.nodes end
+		| map(select((.name | ascii_downcase) == ($label | ascii_downcase)))
+		| if length != 1 or (.[0].updatedAt | is_time | not) then error("not said")
+		elif .[0].updatedAt < $at then "before" else "since" end' "$work/labels" 2>/dev/null) || return 1
+	why='the label was edited after it was applied, or at the same moment, so it may have had another name'
+	[ "$edited" = before ] || return 1
+
 	# What the change starts from can also move without an event on the change
 	# request, for example when some of its commits are pushed to the base.
 	why='whether the base branch was rewritten after it was applied cannot be established'
 	activity "$GITHUB_REPOSITORY" "$base_ref" "$work/base_activity" "$set_at" || return 1
-	began=$(jq -er --arg at "$set_at" --arg tip "$tip" '
-		if length > 0 and .[0].after != $tip then error("the record is behind")
-		elif all(.[]; .timestamp | type == "string" and endswith("Z")) | not then error("no time")
+	# The record must reach from the tip back to before the mark without a gap.
+	began=$(jq -L "$here" -er --arg at "$set_at" --arg tip "$tip" '
+		include "record";
+		if unbroken | not then error("a gap, or nothing recorded")
+		elif .[0].after != $tip then error("the record is behind")
+		elif .[-1].timestamp >= $at then error("it does not go back far enough")
 		else map(select(.timestamp >= $at)) end
 		| if length == 0 then $tip
 		elif any(.[]; .activity_type | IN("force_push", "branch_creation", "branch_deletion")) then "rewritten"
-		else .[-1].before | strings end' "$work/base_activity" 2>/dev/null) || return 1
+		elif all(.[]; .activity_type | IN("push", "pr_merge", "merge_queue_merge")) then .[-1].before
+		else error("an update of an unknown kind") end' "$work/base_activity" 2>/dev/null) || return 1
 	if [ "$began" != "$tip" ]; then
 		if [ "$began" != rewritten ]; then
 			began=$(start_of "$began") || return 1
@@ -211,11 +278,12 @@ command -v jq >/dev/null || {
 for tool in git curl; do
 	command -v "$tool" >/dev/null || fail "$tool is missing on this runner."
 done
-for name in GITHUB_EVENT_PATH GITHUB_REPOSITORY GITHUB_API_URL GITHUB_SERVER_URL GITHUB_TOKEN; do
+for name in GITHUB_EVENT_PATH GITHUB_REPOSITORY GITHUB_API_URL GITHUB_SERVER_URL; do
 	eval "value=\${$name:-}"
 	# shellcheck disable=SC2154 # set by the line above
 	[ -n "$value" ] || fail "$name is not set."
 done
+[ -n "$token" ] || fail 'GITHUB_TOKEN is not set.'
 repo=$GITHUB_API_URL/repos/$GITHUB_REPOSITORY
 
 version=${EULERCHECKER_VERSION:-}
@@ -261,6 +329,8 @@ checkout=$(git rev-parse --verify HEAD) || fail 'This is not a checkout of the c
 [ "$protected" = true ] ||
 	fail "The base branch $base_ref is not protected. The base says how tests are run, so whoever can push to it freely decides what passes. Protect it, or point the change request at a protected branch."
 
+{ is_id "$tip" && git cat-file -e "$tip^{commit}" 2>/dev/null; } ||
+	fail "The checkout does not hold $tip, the current tip of $base_ref. Check out with fetch-depth: 0. If $base_ref gained a commit after the checkout, repeat this run."
 {
 	start=$(start_of "$tip") && event_start=$(start_of "$event_base")
 } || fail "The commit the change starts from on $base_ref cannot be worked out."
@@ -269,6 +339,15 @@ case $start in
 esac
 [ "$start" = "$event_start" ] ||
 	fail "The change now starts from another commit of $base_ref than when this run was started. $again"
+
+# The program reads its configuration from the commit the change starts from.
+# Whoever makes the change chooses that commit by choosing where to branch, so an
+# older configuration must not decide.
+{
+	config_then=$(config_at "$start") && config_now=$(config_at "$tip")
+} || fail "The configuration of $base_ref, $config, cannot be read."
+[ "$config_then" = "$config_now" ] ||
+	fail "The configuration $config at $start, where the change starts, is not the one $base_ref has now. Merge $base_ref into the change request, so that it is judged by the current one."
 
 # The program of exactly this version, run only if it is what was published.
 
@@ -315,10 +394,12 @@ set -- --base "$start" --head "$head" --changed-tests
 pause=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 echo "::stop-commands::$pause"
 code=0
+# Nothing is asked of the platform from here on.
+unset token
 (
-	# The tests are the change's own code: they get neither the token nor the
-	# files that steer the workflow.
-	unset GITHUB_TOKEN GH_TOKEN GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STATE GITHUB_STEP_SUMMARY
+	# What runs here is code of the change: it is not handed the files that steer
+	# the workflow.
+	unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STATE GITHUB_STEP_SUMMARY
 	exec "$work/$program" "$@"
 ) </dev/null >"$work/verdict" || code=$?
 

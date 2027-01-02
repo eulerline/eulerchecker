@@ -14,16 +14,16 @@ inputs:
     description: The label that marks a change as adding tests for existing behaviour. Empty turns this exemption off.
     default: tests only
   token:
-    description: The token that reads the change request. It needs to read contents and pull requests, and writes nothing.
+    description: The token that reads the change request. It needs to read contents and pull requests, and writes nothing. All code of the change that runs in the job (tests, the files they load, anything a setup step runs) can tamper with the check and can read this token, so never give more than the job's own read-only token.
     default: ${{ github.token }}
 
 runs:
   using: composite
   steps:
     # The inputs reach the script as environment variables, so that nothing in
-    # them is run.
+    # them is run. exec leaves no shell behind that was started with the token.
     - shell: sh
-      run: sh "$GITHUB_ACTION_PATH/action/check.sh"
+      run: exec sh "$GITHUB_ACTION_PATH/action/check.sh"
       env:
         EULERCHECKER_VERSION: ${{ inputs.version }}
         EULERCHECKER_NO_BEHAVIOUR_CHANGE_LABEL: ${{ inputs.no-behaviour-change-label }}

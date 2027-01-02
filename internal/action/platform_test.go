@@ -6,6 +6,7 @@ package action_test
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -102,11 +103,13 @@ type platform struct {
 	brokenPage int                             // this page of any list fails
 	nextAt     string                          // the host the link to a next page names
 	mergeBases map[string]string               // for commits the checkout does not hold
+	edited     map[string]time.Time            // when a label was last updated, if since the start
 	requests   []request                       // what was asked for
 }
 
 type request struct {
 	method, path, authorization string
+	body                        string
 }
 
 func newPlatform(t *testing.T) *platform {
@@ -119,6 +122,7 @@ func newPlatform(t *testing.T) *platform {
 		headRepo: repository,
 		broken:   map[string]int{},
 		tamper:   map[string]func(any) any{},
+		edited:   map[string]time.Time{},
 	}
 	p.server = httptest.NewServer(p)
 	t.Cleanup(p.server.Close)
@@ -149,6 +153,24 @@ func (p *platform) unmarked(by user, label string) {
 // event records something else that happened to the change request.
 func (p *platform) event(kind string, by user) {
 	p.records = append(p.records, record{kind: kind, actor: by, at: p.next()})
+}
+
+// renamed records nothing on the change request: the platform only notes when
+// the label was last updated. relabels is for the one thing GitHub does not
+// document, whether the events of the past then name the new label.
+func (p *platform) renamed(from, to string, relabels bool) {
+	p.edited[to] = p.next()
+	for i, name := range p.labels {
+		if name == from {
+			p.labels[i] = to
+		}
+	}
+	for i := range p.records {
+		if relabels && p.records[i].label == from {
+			p.records[i].label = to
+		}
+	}
+	p.event("subscribed", triager) // moves the clock
 }
 
 // baseUpdated records an update of the base branch, and moves it there.
@@ -187,6 +209,35 @@ func (p *platform) pullRequest() map[string]any {
 		"head":       map[string]any{"ref": p.headRef, "sha": p.headSHA, "repo": headRepo},
 		"base":       map[string]any{"ref": p.baseRef, "sha": p.baseSHA, "repo": repo},
 	}
+}
+
+// labelsUpdated answers the one question the check asks in GraphQL: the labels
+// that are on the change request now, and when each was last updated.
+func (p *platform) labelsUpdated() map[string]any {
+	nodes := []any{}
+	for _, name := range p.labels {
+		at, edited := p.edited[name]
+		if !edited {
+			at = start.Add(-time.Hour)
+		}
+		nodes = append(nodes, map[string]any{"name": name, "updatedAt": at})
+	}
+	return map[string]any{"data": map[string]any{"repository": map[string]any{
+		"pullRequest": map[string]any{"labels": map[string]any{"nodes": nodes}}}}}
+}
+
+// asksForTheLabels tells whether a GraphQL request only reads, and is about
+// this change request.
+func asksForTheLabels(body string) bool {
+	var asked struct {
+		Query     string
+		Variables map[string]any
+	}
+	owner, name, _ := strings.Cut(repository, "/")
+	return json.Unmarshal([]byte(body), &asked) == nil &&
+		strings.HasPrefix(asked.Query, "query(") && !strings.Contains(asked.Query, "mutation") &&
+		strings.Contains(asked.Query, "updatedAt") &&
+		asked.Variables["owner"] == owner && asked.Variables["name"] == name && asked.Variables["number"] == float64(number)
 }
 
 // events is the platform's record of the change request, as the issue events
@@ -283,7 +334,8 @@ func (p *platform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	path := r.URL.Path
-	p.requests = append(p.requests, request{r.Method, path, r.Header.Get("Authorization")})
+	body, _ := io.ReadAll(r.Body)
+	p.requests = append(p.requests, request{r.Method, path, r.Header.Get("Authorization"), string(body)})
 	if asset, ok := strings.CutPrefix(path, releaseRoot); ok {
 		tag, name, _ := strings.Cut(asset, "/")
 		if content, ok := p.releases[tag][name]; ok {
@@ -304,7 +356,10 @@ func (p *platform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// A fork answers for its own branches only.
 		rest, ok = "fork/"+fork, fork == "activity"
 	}
-	if !ok || r.Method != http.MethodGet {
+	graphql := path == "/graphql" && r.Method == http.MethodPost && asksForTheLabels(string(body))
+	if graphql {
+		rest = "graphql"
+	} else if !ok || r.Method != http.MethodGet {
 		http.NotFound(w, r)
 		return
 	}
@@ -317,6 +372,8 @@ func (p *platform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ref := r.URL.Query().Get("ref")
 	switch {
+	case graphql:
+		answer = p.labelsUpdated()
 	case rest == pull:
 		answer = p.pullRequest()
 	case rest == pull+"/commits":

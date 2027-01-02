@@ -17,7 +17,7 @@ func TestTheActionPassesItsInputsToTheScript(t *testing.T) {
 	}
 	action := string(content)
 	for _, line := range []string{
-		`run: sh "$GITHUB_ACTION_PATH/action/check.sh"`,
+		`run: exec sh "$GITHUB_ACTION_PATH/action/check.sh"`,
 		"EULERCHECKER_VERSION: ${{ inputs.version }}",
 		"EULERCHECKER_NO_BEHAVIOUR_CHANGE_LABEL: ${{ inputs.no-behaviour-change-label }}",
 		"EULERCHECKER_TESTS_ONLY_LABEL: ${{ inputs.tests-only-label }}",

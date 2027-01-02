@@ -4,14 +4,16 @@
 # afterwards.
 #
 #   $label  the name of the label
-#   input   {pull, events, commits, pushes}: the change request, its events, its
-#           commits, and the pushes that brought its commits, newest first
+#   input   {pull, events, commits, pushes, based}: the change request, its
+#           events, its commits, every push to its branch, newest first, and
+#           which of the commits pushed are in the base
 #   output  {at, login} when everything here holds, otherwise {why}
 #
 # What cannot be established does not count, so anything missing ends in {why}.
 
+include "record";
+
 def need(condition; $why): if condition then . else error($why) end;
-def is_time: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$");
 def is_id: type == "number";
 
 . as $in
@@ -40,13 +42,14 @@ def is_id: type == "number";
         "a commit in the change request has an author without an account on the platform, so who worked on it cannot be established")
     | need(all(.commits[]; .author.id != $by); "the person who applied it authored a commit in the change request")
 
-    # Each push must start where the one before it ended. A gap would be a push
-    # that nobody is named for.
-    | need((.pushes | length) > 0 and .pushes[0].after == $head
-        and all(range(1; .pushes | length); $in.pushes[. - 1].before == $in.pushes[.].after)
-        and all(.pushes[]; (.actor.id | is_id) and (.timestamp | is_time));
+    | need((.pushes | unbroken) and .pushes[0].after == $head and all(.pushes[]; .actor.id | is_id);
         "the platform's record does not say who pushed every commit, and when")
-    | need(all(.pushes[]; .actor.id != $by); "the person who applied it pushed to the change request")
+    # Every push counts, also one from before the branch was reset or deleted:
+    # its commits may have come back in a later push by someone else. Only a
+    # push that left nothing but commits of the base, or no branch, brought none.
+    | need(all(.pushes[] | select(.actor.id == $by) | .after; . as $after
+          | test("^0+$") or any($in.based[]; . == $after));
+        "the person who applied it pushed to the branch of the change request")
     | need(all(.pushes[]; .timestamp < $at); "commits were pushed after it was applied, or at the same moment")
 
     | need(all(.events[] | select(.event | test("^(base_ref_|automatic_base_change_)")); (.created_at | is_time) and .created_at < $at);
