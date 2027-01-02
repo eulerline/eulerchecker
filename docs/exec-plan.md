@@ -667,7 +667,7 @@ none
 #### Routing
 implementer
 
-### [New] STORY-6: A check started with an older base commit still follows the verdict
+### [Deployed] STORY-6: A check started with an older base commit still follows the verdict
 
 #### Satisfies
 - REQ-11
@@ -719,7 +719,7 @@ none
 #### Routing
 debugger
 
-### [New] STORY-7: Fetch the program from this project's releases on every server
+### [Deployed] STORY-7: Fetch the program from this project's releases on every server
 
 #### Satisfies
 - REQ-13
