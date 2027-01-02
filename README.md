@@ -153,6 +153,7 @@ Some things the record does not show: a co-author named only in a commit message
 
 <!-- DEFERRED: AB#3 (STORY-3 review: R2, N3; STORY-4 review: M4; STORY-5 review: C1, C2, C3, M5, M6, M7, M8, M9, M10, N2, N3, N4) -->
 <!-- DEFERRED: AB#3 (SR-9, SR-10, P1, P2) -->
+<!-- DEFERRED: AB#20 (C1, M1, M2, M3, M4) -->
 
 ## Questions the contract answers
 
