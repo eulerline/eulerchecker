@@ -51,6 +51,10 @@
     {
       "id": "REQ-12",
       "title": "An exemption shall count only when a maintainer who is not an author of the change marked it"
+    },
+    {
+      "id": "REQ-13",
+      "title": "The program shall be fetched only from this project's own published releases"
     }
   ]
 }

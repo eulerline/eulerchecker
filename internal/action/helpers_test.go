@@ -12,6 +12,10 @@ package action_test
 //	EULERCHECKER_NO_BEHAVIOUR_CHANGE_LABEL  the label that marks "no behaviour change"
 //	EULERCHECKER_TESTS_ONLY_LABEL           the label that marks "tests only"
 //
+// and the address of this project's releases, which action.yml writes itself
+//
+//	EULERCHECKER_RELEASES_SERVER
+//
 // The run is the one check: it passes when the script exits 0 and fails
 // otherwise. What the Reviewer reads is what the script prints and what it
 // writes to GITHUB_STEP_SUMMARY.
@@ -25,6 +29,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -43,6 +48,9 @@ const (
 	noBehaviourMark = "no behaviour change"
 	testsOnlyMark   = "tests only"
 	configFile      = ".eulerline/eulerchecker.json"
+	// releasesVariable is how action.yml hands the script the address of
+	// this project's releases.
+	releasesVariable = "EULERCHECKER_RELEASES_SERVER"
 )
 
 // released holds the programs of this source, built once by the release
@@ -133,6 +141,27 @@ func standIn(script string) map[string][]byte {
 		hostProgram():   program,
 		"checksums.txt": []byte(fmt.Sprintf("%x  %s\n", sha256.Sum256(program), hostProgram())),
 	}
+}
+
+// releasesServer is the address a run is handed, in the place of action.yml.
+// A test that brings its own way out, which leads to the public address, runs
+// with the address action.yml writes. Every other test has the releases on the
+// platform's double and is handed that.
+func (c *change) releasesServer() string {
+	if !slices.ContainsFunc(c.env, func(e string) bool { return strings.HasPrefix(e, "https_proxy=") }) {
+		return c.platform.server.URL
+	}
+	content, err := os.ReadFile(filepath.Join(sourceRoot(c.t), "action.yml"))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(content), "\n") {
+		if value, ok := strings.CutPrefix(strings.TrimSpace(line), releasesVariable+": "); ok {
+			return value
+		}
+	}
+	// Then the run is handed none, as the action would.
+	return ""
 }
 
 // change is a change request of the Author, with the repository it is on.
@@ -343,6 +372,7 @@ func (c *change) run(event trigger) outcome {
 		"EULERCHECKER_VERSION=" + version,
 		"EULERCHECKER_NO_BEHAVIOUR_CHANGE_LABEL=" + noBehaviourMark,
 		"EULERCHECKER_TESTS_ONLY_LABEL=" + testsOnlyMark,
+		releasesVariable + "=" + c.releasesServer(),
 	}
 	cmd.Env = append(cmd.Env, c.env...)
 	out, err := cmd.CombinedOutput()

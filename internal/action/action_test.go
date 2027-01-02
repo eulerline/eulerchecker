@@ -22,6 +22,9 @@ func TestTheActionPassesItsInputsToTheScript(t *testing.T) {
 		"EULERCHECKER_NO_BEHAVIOUR_CHANGE_LABEL: ${{ inputs.no-behaviour-change-label }}",
 		"EULERCHECKER_TESTS_ONLY_LABEL: ${{ inputs.tests-only-label }}",
 		"GITHUB_TOKEN: ${{ inputs.token }}",
+		// Written out, so that no input and nothing of the platform the job
+		// runs on says where the program comes from.
+		releasesVariable + ": https://github.com",
 		"default: " + noBehaviourMark,
 		"default: " + testsOnlyMark,
 		"default: ${{ github.token }}",

@@ -7,9 +7,13 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -29,6 +33,99 @@ func TestOnlyAnExactVersionIsFetched(t *testing.T) {
 			c.run(synchronized).noVerdict(t, "must be an exact published version")
 			for _, r := range c.platform.requests {
 				t.Errorf("the platform was asked for %s", r.path)
+			}
+		})
+	}
+}
+
+// elsewhere is a double of the releases with an address of its own, apart from
+// the platform's.
+func elsewhere(t *testing.T, serve http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(serve)
+	t.Cleanup(server.Close)
+	return server
+}
+
+// offers serves the assets of the version the Pipeline names.
+func offers(assets map[string][]byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		name, ok := strings.CutPrefix(r.URL.Path, releaseRoot+"v"+version+"/")
+		if content, found := assets[name]; ok && found {
+			w.Write(content)
+			return
+		}
+		http.NotFound(w, r)
+	}
+}
+
+func TestWithoutTheAddressOfTheReleasesNothingIsAsked(t *testing.T) {
+	c := proven(t)
+	c.env = []string{releasesVariable + "="}
+
+	c.run(synchronized).noVerdict(t, releasesVariable+" is not set")
+	for _, r := range c.platform.requests {
+		t.Errorf("the platform was asked for %s", r.path)
+	}
+}
+
+func TestTheDownloadIsNotRedirectedToAnotherProtocol(t *testing.T) {
+	c := proven(t)
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { other.Close() })
+	var reached, asked atomic.Bool
+	go func() {
+		for {
+			conn, err := other.Accept()
+			if err != nil {
+				return
+			}
+			reached.Store(true)
+			conn.Close()
+		}
+	}()
+	releases := elsewhere(t, func(w http.ResponseWriter, r *http.Request) {
+		asked.Store(true)
+		http.Redirect(w, r, "ftp://"+other.Addr().String()+r.URL.Path, http.StatusFound)
+	})
+	c.env = []string{releasesVariable + "=" + releases.URL}
+
+	o := c.run(synchronized)
+
+	o.noVerdict(t, "cannot be fetched from "+releases.URL)
+	if !asked.Load() {
+		t.Error("the releases were not asked")
+	}
+	if reached.Load() {
+		t.Error("the redirect to another protocol was followed")
+	}
+}
+
+// curl reads a settings file from the directory these name. One can send a
+// request for one address to another.
+func TestNoSettingsFileRedirectsTheDownload(t *testing.T) {
+	for _, home := range []string{"CURL_HOME", "HOME"} {
+		t.Run(home, func(t *testing.T) {
+			c := proven(t)
+			dir := t.TempDir()
+			ownMark, otherMark := filepath.Join(dir, "own"), filepath.Join(dir, "other")
+			own := elsewhere(t, offers(standIn(records(ownMark))))
+			other := elsewhere(t, offers(standIn(records(otherMark))))
+			// A file of the checkout.
+			c.write(".curlrc", fmt.Sprintf("connect-to = \"%s:%s\"\n",
+				own.Listener.Addr(), other.Listener.Addr()))
+			c.env = []string{home + "=" + c.dir, releasesVariable + "=" + own.URL}
+
+			o := c.run(synchronized)
+
+			if ran(otherMark) {
+				t.Error("the program of the address the settings file named was run")
+			}
+			if !ran(ownMark) {
+				t.Errorf("the program of the releases was not run:\n%s", o.shown)
 			}
 		})
 	}
