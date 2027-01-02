@@ -299,6 +299,37 @@ Scenario: Who marked the change is read from the platform
     And only the platform's own record of who marked it shall count
 ```
 
+### REQ-13: The program shall be fetched only from this project's own published releases
+
+#### Context
+REQ-10 makes sure that the program matches its published checksum. That proves
+nothing when the program and the checksum come from the same wrong place. A
+pipeline may run on a platform with another address, where the name of this
+project's organization can belong to someone else. Where the program comes from
+must not depend on where the pipeline runs. Actors: the Pipeline; a Stranger,
+who owns this project's organization name on the platform the Pipeline runs on.
+
+#### Behavior
+```gherkin
+Scenario: The Pipeline fetches the program from this project's releases
+  Given a published version in this project's own releases
+  When the Pipeline fetches that version
+  Then the program and its checksums shall come from this project's own releases
+
+Scenario: A Stranger's release of the same name is never run
+  Given the Pipeline runs on a platform with another address
+    And a Stranger has published a program and matching checksums there under this project's name
+  When the Pipeline fetches the version
+  Then nothing shall be fetched from the Stranger's release
+    And the Stranger's program shall not be run
+
+Scenario: Releases that cannot be reached are not replaced
+  Given this project's own releases cannot be reached
+  When the Pipeline fetches the version
+  Then no program shall be run
+    And the check shall fail and say where it tried to fetch from
+```
+
 ## Stories
 
 ### [Deployed] STORY-1: Onboard the repository to the agent harness
@@ -635,3 +666,102 @@ none
 
 #### Routing
 implementer
+
+### [New] STORY-6: A check started with an older base commit still follows the verdict
+
+#### Satisfies
+- REQ-11
+
+#### Approach
+Root cause: Hypothesis: not reproduced — `action/check.sh` requires the change to start from the same commit for the base commit named in the event as for the current tip of the base branch, so an event that names an older commit of the same branch keeps the check red.
+
+Issue #20. A defect in the action of STORY-5.
+
+- The script works out where the change starts twice: from the base commit in
+  the event and from the current tip of the base branch. It fails when the two
+  differ, and says that a new event is needed.
+- With the same head, the two differ in two cases. The base branch was
+  rewritten, which must stay red. Or the event names an older commit of the
+  same branch than the change has already merged in, which is no reason to
+  fail: the run judges against the current tip either way. Whether GitHub ever
+  sends such an event is not known. The fix must not depend on the answer.
+- Replace the comparison with the question it stands for: is the base commit
+  in the event still part of the base branch as it is now? If it is the tip or
+  an ancestor of the tip, the run goes on and judges against the current tip.
+  If it is not, or if that cannot be established, the run fails as it does now.
+- Every other rule of STORY-5 stays as it is: a changed head, another base
+  branch, a rewritten base and a lapsed mark still fail or lapse as before.
+- Tests cover: an event whose base commit is an ancestor of the tip while the
+  change has merged the tip in, which is judged and follows the verdict; a
+  rewritten base, which stays red; an event base whose place in the branch
+  cannot be established, which is red.
+- `README.md` says what a run does when the base branch has moved on since the
+  event, where it describes repeated runs.
+
+Done when a run whose event names an older commit of the unchanged base branch
+shows the verdict of its tests, and a run after a rewrite of the base is still
+red.
+
+#### Target files
+- action/check.sh
+- internal/action/*_test.go
+- README.md
+
+#### Verify
+`go test ./...`
+
+#### Feature toggle
+none
+
+#### Dependencies
+- STORY-5
+
+#### Routing
+debugger
+
+### [New] STORY-7: Fetch the program from this project's releases on every server
+
+#### Satisfies
+- REQ-13
+
+#### Approach
+Root cause: Hypothesis: not reproduced — `action/check.sh` builds the address of the program and of its checksums from `GITHUB_SERVER_URL`, which on GitHub Enterprise Server is that server, so both come from whoever owns this project's organization name there.
+
+Issue #21. A defect in the action of STORY-5.
+
+- The address the program and its checksums are fetched from no longer comes
+  from the platform the job runs on. It is `https://github.com`, written in
+  `action.yml` and handed to the script in the step's own environment. It is
+  not an input, so a workflow cannot point it elsewhere.
+- The script refuses to run without that address, and allows no redirect to
+  another protocol, as now.
+- The tests hand the script the address of their stand-in the same way.
+- A pipeline that cannot reach `github.com` gets a red check that names the
+  address it tried. Fetching from a mirror is not part of this story:
+  `README.md` states it as a known limit.
+- `README.md` says where the program comes from, on GitHub and on GitHub
+  Enterprise Server.
+- REQ-13 joins `.claude/requirements.json` in the same change.
+
+Done when a run on a platform with another address fetches nothing from that
+platform's organization of the same name, and a test shows it.
+
+#### Target files
+- action.yml
+- action/check.sh
+- internal/action/*_test.go
+- .claude/requirements.json
+- README.md
+
+#### Verify
+`go test ./...`
+
+#### Feature toggle
+none
+
+#### Dependencies
+- STORY-5
+- STORY-6
+
+#### Routing
+debugger
