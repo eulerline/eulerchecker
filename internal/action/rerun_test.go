@@ -1,0 +1,177 @@
+package action_test
+
+// A re-run on GitHub carries the event that started the run. What is there now
+// is read from the platform, and a run that would judge something else fails.
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+)
+
+// noVerdict checks that the run failed without judging, and says why.
+func (o outcome) noVerdict(t *testing.T, why string) {
+	t.Helper()
+	if o.passes {
+		t.Errorf("the check passes:\n%s", o.shown)
+	}
+	if o.judged != "" {
+		t.Errorf("a test was run: %q", o.judged)
+	}
+	for _, want := range []string{"no verdict", why} {
+		if !strings.Contains(plain(o.summary), plain(want)) {
+			t.Errorf("the summary does not say %q:\n%s", want, o.shown)
+		}
+	}
+}
+
+// proven is a change whose test depends on it, so the check is green.
+func proven(t *testing.T) *change {
+	t.Helper()
+	return opened(t, map[string]string{"greet.sh": "greet() { echo hello; }\n", "greet_test.sh": dependsOnTheChange})
+}
+
+// green runs the check for a proven change, keeps the event it ran for, and
+// forgets which tests ran.
+func green(t *testing.T, c *change) {
+	t.Helper()
+	c.started = c.platform.pullRequest()
+	if o := c.run(synchronized); !o.passes {
+		t.Fatalf("the first run is not green:\n%s", o.shown)
+	}
+	c.forget()
+}
+
+func TestRerunOfAGreenRun(t *testing.T) {
+	t.Run("after the change request was pointed at another base", func(t *testing.T) {
+		c := proven(t)
+		green(t, c)
+		c.platform.baseChanged(author, "release", c.platform.baseSHA)
+
+		c.run(synchronized).noVerdict(t, "pointed at the base branch release")
+	})
+	t.Run("after new commits were pushed", func(t *testing.T) {
+		c := proven(t)
+		green(t, c)
+		more(c, author, "notes.txt")
+
+		c.run(synchronized).noVerdict(t, "the head of the change request is now "+c.platform.headSHA)
+	})
+	t.Run("after the base branch was rewritten", func(t *testing.T) {
+		c := proven(t)
+		old := c.platform.baseSHA
+		// The base holds the first commit of the change, until it is rewritten.
+		first := c.platform.headSHA
+		c.push(author, author, "more", start, map[string]string{"more.sh": "x\n", "more_test.sh": "[ -f more.sh ]\n"})
+		c.git("push", "-q", "origin", first+":refs/heads/main")
+		c.platform.baseSHA = first
+		green(t, c)
+		c.platform.baseUpdated("force_push", first, old)
+		c.git("push", "-q", "-f", "origin", old+":refs/heads/main")
+
+		c.run(synchronized).noVerdict(t, "now starts from another commit")
+	})
+	t.Run("after the label was taken away", func(t *testing.T) {
+		c := marked(t)
+		green(t, c)
+		c.platform.unmarked(maintainer, noBehaviourMark)
+
+		c.run(synchronized).asIfThereWereNoMark(t)
+	})
+	t.Run("after the base gained commits, which changes nothing", func(t *testing.T) {
+		c := proven(t)
+		green(t, c)
+		c.platform.baseUpdated("push", c.platform.baseSHA, c.onBase(c.platform.baseSHA, "more"))
+
+		o := c.run(synchronized)
+
+		if !o.passes {
+			t.Errorf("the check fails:\n%s", o.shown)
+		}
+	})
+}
+
+func TestWhenTheCurrentStateIsNotWhatWasAskedFor(t *testing.T) {
+	const unreadable = "the current base and head of the change request cannot be read"
+	for name, example := range map[string]struct {
+		why     string
+		prepare func(c *change)
+	}{
+		"the change request cannot be read": {unreadable,
+			func(c *change) { c.platform.broken["pulls/7"] = http.StatusNotFound }},
+		"it names no head": {unreadable, pullRequestSays(func(pr map[string]any) { delete(pr, "head") })},
+		"it names no base": {unreadable, pullRequestSays(func(pr map[string]any) { delete(pr, "base") })},
+		"the checkout is not the head": {"the checkout is at",
+			func(c *change) {
+				c.checkout = c.git("commit-tree", "HEAD^{tree}", "-p", c.platform.baseSHA, "-p", c.platform.headSHA, "-m", "merge")
+			}},
+		"the history is not whole": {"does not hold the full history",
+			func(c *change) { c.write(".git/shallow", c.platform.baseSHA+"\n") }},
+		"the change starts from two commits": {"starts from more than one commit",
+			func(c *change) {
+				tree := c.platform.baseSHA + "^{tree}"
+				left := c.git("commit-tree", tree, "-p", c.platform.baseSHA, "-m", "left")
+				right := c.git("commit-tree", tree, "-p", c.platform.baseSHA, "-m", "right")
+				tip := c.git("commit-tree", tree, "-p", left, "-p", right, "-m", "base")
+				head := c.git("commit-tree", c.platform.headSHA+"^{tree}", "-p", right, "-p", left, "-m", "head")
+				c.platform.baseSHA, c.platform.headSHA = tip, head
+			}},
+		"the run is of pull_request_target": {"runs only on the pull_request event",
+			func(c *change) { c.env = []string{"GITHUB_EVENT_NAME=pull_request_target"} }},
+		"there is no token": {"GITHUB_TOKEN is not set",
+			func(c *change) { c.env = []string{"GITHUB_TOKEN="} }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := proven(t)
+			example.prepare(c)
+
+			c.run(synchronized).noVerdict(t, example.why)
+		})
+	}
+}
+
+func TestTheBaseMustBeProtected(t *testing.T) {
+	const unreadable = "whether the base branch main is protected cannot be read"
+	commit := map[string]any{"sha": strings.Repeat("a", 40)}
+	for name, example := range map[string]struct {
+		why     string
+		prepare func(c *change)
+	}{
+		"it is not protected": {"the base branch main is not protected",
+			func(c *change) {
+				c.platform.protection = map[string]any{"protected": false, "commit": map[string]any{"sha": c.platform.baseSHA}}
+			}},
+		"it is refused":   {unreadable, func(c *change) { c.platform.broken["branches/main"] = http.StatusForbidden }},
+		"it is not found": {unreadable, func(c *change) { c.platform.broken["branches/main"] = http.StatusNotFound }},
+		"the answer does not say": {unreadable,
+			func(c *change) { c.platform.protection = map[string]any{"commit": commit} }},
+		"the answer says it in words": {unreadable,
+			func(c *change) { c.platform.protection = map[string]any{"protected": "true", "commit": commit} }},
+		"the answer names no commit": {unreadable,
+			func(c *change) { c.platform.protection = map[string]any{"protected": true} }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := proven(t)
+			example.prepare(c)
+
+			c.run(synchronized).noVerdict(t, example.why)
+		})
+	}
+	// A mark does not make up for it.
+	t.Run("and an exempt change is no exception", func(t *testing.T) {
+		c := marked(t)
+		c.platform.protection = map[string]any{"protected": false, "commit": map[string]any{"sha": c.platform.baseSHA}}
+
+		c.run(relabeled).noVerdict(t, "is not protected")
+	})
+	t.Run("its name may hold a slash and a hash", func(t *testing.T) {
+		c := proven(t)
+		c.platform.baseRef = "release/#1"
+
+		o := c.run(synchronized)
+
+		if !o.passes {
+			t.Errorf("the check fails:\n%s", o.shown)
+		}
+	})
+}
