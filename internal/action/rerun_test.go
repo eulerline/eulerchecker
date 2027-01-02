@@ -175,3 +175,35 @@ func TestTheBaseMustBeProtected(t *testing.T) {
 		}
 	})
 }
+
+// @verifies REQ-11
+func TestABaseCommitTheBaseBranchDoesNotHold(t *testing.T) {
+	t.Run("REQ-11: A run that reaches no answer is not a pass - the base commit of the event is not on the base branch", func(t *testing.T) {
+		// Each names the base commit of the event, of a change that would pass.
+		for name, named := range map[string]func(c *change) string{
+			"a rewrite dropped it, and the change starts where it did": func(c *change) string {
+				old := c.platform.baseSHA
+				dropped := c.onBase(old, "dropped")
+				c.platform.baseUpdated("push", old, dropped)
+				c.platform.baseUpdated("force_push", dropped, c.onBase(old, "instead"))
+				return dropped
+			},
+			// The platform could say that the change starts where it did.
+			"the checkout does not hold it": func(c *change) string {
+				gone := strings.Repeat("d", 40)
+				c.platform.mergeBases = map[string]string{gone: c.platform.baseSHA}
+				return gone
+			},
+			"it is a name, not a commit": func(c *change) string { return "main" },
+		} {
+			t.Run(name, func(t *testing.T) {
+				c := proven(t)
+				base := named(c)
+				c.started = c.platform.pullRequest()
+				c.started["base"].(map[string]any)["sha"] = base
+
+				c.run(synchronized).noVerdict(t, "the base commit this run was started for")
+			})
+		}
+	})
+}

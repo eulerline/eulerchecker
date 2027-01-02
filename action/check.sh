@@ -347,14 +347,16 @@ checkout=$(git rev-parse --verify HEAD) || fail 'This is not a checkout of the c
 
 { is_id "$tip" && git cat-file -e "$tip^{commit}" 2>/dev/null; } ||
 	fail "The checkout does not hold $tip, the current tip of $base_ref. Check out with fetch-depth: 0. If $base_ref gained a commit after the checkout, repeat this run."
-{
-	start=$(start_of "$tip") && event_start=$(start_of "$event_base")
-} || fail "The commit the change starts from on $base_ref cannot be worked out."
+start=$(start_of "$tip") || fail "The commit the change starts from on $base_ref cannot be worked out."
 case $start in
 *"$newline"*) fail "The change starts from more than one commit of $base_ref. Merge $base_ref into it, so that one is left." ;;
 esac
-[ "$start" = "$event_start" ] ||
-	fail "The change now starts from another commit of $base_ref than when this run was started. $again"
+# The base commit in the event may be older than the tip. The run judges against
+# the tip all the same. A base commit that is neither the tip nor before it ends
+# the run. The checkout holds the tip with its whole history, so a commit that it
+# does not hold is not before the tip.
+{ is_id "$event_base" && git merge-base --is-ancestor "$event_base" "$tip" 2>/dev/null; } ||
+	fail "It cannot be shown that the base branch $base_ref still holds $event_base, the base commit this run was started for. It may have been rewritten, so that the change now starts from another commit of it. $again"
 
 # The program reads its configuration from the commit the change starts from.
 # Whoever makes the change chooses that commit by choosing where to branch, so an
