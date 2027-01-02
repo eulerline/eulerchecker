@@ -1,4 +1,4 @@
-package pipeline_test
+package action_test
 
 // REQ-10, the fetching half: the Pipeline names an exact version, and runs
 // only a program that matches the checksum published for it. The programs here

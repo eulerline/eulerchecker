@@ -1,9 +1,9 @@
-package pipeline_test
+package action_test
 
 // The check as a pipeline runs it on a change request. The Pipeline checks out
 // the head of the change and runs
 //
-//	sh <eulerchecker>/scripts/check.sh
+//	sh <eulerchecker>/action/check.sh
 //
 // in that checkout, with the environment GitHub Actions gives a pull_request
 // run and the inputs
@@ -36,7 +36,8 @@ import (
 )
 
 const (
-	checkScript     = "scripts/check.sh"
+	checkScript     = "action/check.sh"
+	markRules       = "action/mark.jq" // read by the script beside it
 	version         = "9.8.7"
 	noBehaviourMark = "no behaviour change"
 	testsOnlyMark   = "tests only"
@@ -76,9 +77,12 @@ func sourceRoot(t *testing.T) string {
 func theCheck(t *testing.T) string {
 	t.Helper()
 	script := filepath.Join(sourceRoot(t), checkScript)
-	// Reading the script here also makes go test's cache depend on it.
-	if _, err := os.ReadFile(script); err != nil {
-		t.Fatalf("the Pipeline has no way to run the check on a change request: %v", err)
+	// Reading the script and its rules here also makes go test's cache depend
+	// on them.
+	for _, path := range []string{script, filepath.Join(sourceRoot(t), markRules)} {
+		if _, err := os.ReadFile(path); err != nil {
+			t.Fatalf("the Pipeline has no way to run the check on a change request: %v", err)
+		}
 	}
 	return script
 }
@@ -136,6 +140,11 @@ type change struct {
 	platform *platform
 	dir      string // the checkout
 	judged   string // the tests the base's command was run for
+
+	// What a test can set to run the check otherwise.
+	started  map[string]any // the pull request as the event held it, if older
+	checkout string         // what is checked out, if not that head
+	env      []string       // further environment, which wins
 }
 
 const (
@@ -237,6 +246,8 @@ type outcome struct {
 	shown   string // what the run printed and its summary
 	judged  string // the tests that were run
 	written []string
+	log     string // what the run printed
+	summary string // the job summary
 }
 
 type trigger struct {
@@ -253,13 +264,21 @@ func (c *change) run(event trigger) outcome {
 	if c.platform.releases["v"+version] == nil {
 		c.platform.releases["v"+version] = publishedVersion(c.t)
 	}
-	c.git("switch", "-q", "--detach", c.platform.headSHA)
+	pullRequest := c.platform.pullRequest()
+	if c.started != nil {
+		pullRequest = c.started
+	}
+	checkout := c.checkout
+	if checkout == "" {
+		checkout = pullRequest["head"].(map[string]any)["sha"].(string)
+	}
+	c.git("switch", "-q", "--detach", checkout)
 
 	scratch := c.t.TempDir()
 	payload := map[string]any{
 		"action":       event.action,
 		"number":       number,
-		"pull_request": c.platform.pullRequest(),
+		"pull_request": pullRequest,
 		"repository":   map[string]any{"full_name": repository, "default_branch": "main"},
 		"sender":       author,
 	}
@@ -321,6 +340,7 @@ func (c *change) run(event trigger) outcome {
 		"EULERCHECKER_NO_BEHAVIOUR_CHANGE_LABEL=" + noBehaviourMark,
 		"EULERCHECKER_TESTS_ONLY_LABEL=" + testsOnlyMark,
 	}
+	cmd.Env = append(cmd.Env, c.env...)
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		c.t.Fatalf("the check did not end\n%s", out)
@@ -340,6 +360,8 @@ func (c *change) run(event trigger) outcome {
 		shown:   string(out) + "\n" + string(written),
 		judged:  string(judged),
 		written: c.platform.checksWritten,
+		log:     string(out),
+		summary: string(written),
 	}
 }
 

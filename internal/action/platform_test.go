@@ -1,4 +1,4 @@
-package pipeline_test
+package action_test
 
 // The platform is a double: a local server that holds one change request and
 // its own record of who did what to it, and offers the published versions
@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +31,8 @@ var (
 	author     = user{"author", 1, "User"}
 	maintainer = user{"maintainer", 2, "User"}
 	triager    = user{"triager", 3, "User"}
+	writer     = user{"writer", 6, "User"}
+	keeper     = user{"keeper", 7, "User"}
 	bot        = user{"helper[bot]", 4, "Bot"}
 	workflow   = user{"github-actions[bot]", 5, "Bot"}
 )
@@ -42,6 +45,8 @@ var permissions = map[string][2]string{
 	author.Login:     {"admin", "admin"},
 	maintainer.Login: {"admin", "admin"},
 	triager.Login:    {"read", "triage"},
+	writer.Login:     {"write", "write"},
+	keeper.Login:     {"write", "maintain"},
 	bot.Login:        {"admin", "admin"},
 	workflow.Login:   {"admin", "admin"},
 }
@@ -52,13 +57,14 @@ var start = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 
 // record is one thing the platform saw happen to the change request.
 type record struct {
-	kind          string // "pushed", "labeled" or "base_ref_changed"
+	kind          string // "pushed", "labeled", "base_activity" or another issue event
 	actor         user
 	at            time.Time
 	label         string
 	app           bool // done through an app
 	before, after string
 	forced        bool
+	activity      string // of a "base_activity"
 }
 
 type commit struct {
@@ -85,6 +91,22 @@ type platform struct {
 	// checksWritten lists the requests that would add a check or a status
 	// beside the one the pipeline's own run shows.
 	checksWritten []string
+
+	// What a test can set to make the platform answer otherwise. The keys of
+	// broken and of tamper are paths below the repository.
+	headRepo   string                          // where the head branch is
+	protection any                             // the answer about the base branch, if not nil
+	broken     map[string]int                  // the status to answer with
+	tamper     map[string]func(answer any) any // changes an answer
+	pageSize   int                             // entries per page of a list; 0 is all
+	brokenPage int                             // this page of any list fails
+	nextAt     string                          // the host the link to a next page names
+	mergeBases map[string]string               // for commits the checkout does not hold
+	requests   []request                       // what was asked for
+}
+
+type request struct {
+	method, path, authorization string
 }
 
 func newPlatform(t *testing.T) *platform {
@@ -94,6 +116,9 @@ func newPlatform(t *testing.T) *platform {
 		headRef:  "feature",
 		baseRef:  "main",
 		releases: map[string]map[string][]byte{},
+		headRepo: repository,
+		broken:   map[string]int{},
+		tamper:   map[string]func(any) any{},
 	}
 	p.server = httptest.NewServer(p)
 	t.Cleanup(p.server.Close)
@@ -107,6 +132,29 @@ func (p *platform) next() time.Time {
 func (p *platform) pushed(by user, before, after string) {
 	p.records = append(p.records, record{kind: "pushed", actor: by, at: p.next(), before: before, after: after})
 	p.headSHA = after
+}
+
+// unmarked records that the label was taken away.
+func (p *platform) unmarked(by user, label string) {
+	kept := []string{}
+	for _, name := range p.labels {
+		if name != label {
+			kept = append(kept, name)
+		}
+	}
+	p.labels = kept
+	p.records = append(p.records, record{kind: "unlabeled", actor: by, at: p.next(), label: label})
+}
+
+// event records something else that happened to the change request.
+func (p *platform) event(kind string, by user) {
+	p.records = append(p.records, record{kind: kind, actor: by, at: p.next()})
+}
+
+// baseUpdated records an update of the base branch, and moves it there.
+func (p *platform) baseUpdated(activity string, before, after string) {
+	p.records = append(p.records, record{kind: "base_activity", actor: maintainer, at: p.next(), before: before, after: after, activity: activity})
+	p.baseSHA = after
 }
 
 // marked records that the label was set on the change request.
@@ -126,6 +174,7 @@ func (p *platform) pullRequest() map[string]any {
 		labels = append(labels, map[string]any{"name": name})
 	}
 	repo := map[string]any{"full_name": repository, "default_branch": "main"}
+	headRepo := map[string]any{"full_name": p.headRepo, "default_branch": "main"}
 	return map[string]any{
 		"number":     number,
 		"state":      "open",
@@ -135,7 +184,7 @@ func (p *platform) pullRequest() map[string]any {
 		"labels":     labels,
 		"commits":    len(p.commits),
 		"created_at": start,
-		"head":       map[string]any{"ref": p.headRef, "sha": p.headSHA, "repo": repo},
+		"head":       map[string]any{"ref": p.headRef, "sha": p.headSHA, "repo": headRepo},
 		"base":       map[string]any{"ref": p.baseRef, "sha": p.baseSHA, "repo": repo},
 	}
 }
@@ -157,6 +206,9 @@ func (p *platform) events(timeline bool) []map[string]any {
 		}
 	}
 	for i, r := range p.records {
+		if r.kind == "base_activity" {
+			continue
+		}
 		if r.kind == "pushed" {
 			if r.forced {
 				list = append(list, map[string]any{"id": i + 1, "event": "head_ref_force_pushed", "actor": r.actor, "created_at": r.at})
@@ -164,13 +216,30 @@ func (p *platform) events(timeline bool) []map[string]any {
 			continue
 		}
 		e := map[string]any{"id": i + 1, "event": r.kind, "actor": r.actor, "created_at": r.at, "performed_via_github_app": nil}
-		if r.kind == "labeled" {
+		if r.kind == "labeled" || r.kind == "unlabeled" {
 			e["label"] = map[string]any{"name": r.label}
 		}
 		if r.app {
 			e["performed_via_github_app"] = map[string]any{"id": 99, "slug": "helper"}
 		}
 		list = append(list, e)
+	}
+	return list
+}
+
+// baseActivity is the platform's record of the updates of the base branch,
+// newest first.
+func (p *platform) baseActivity() []map[string]any {
+	list := []map[string]any{}
+	for i := len(p.records) - 1; i >= 0; i-- {
+		r := p.records[i]
+		if r.kind != "base_activity" {
+			continue
+		}
+		list = append(list, map[string]any{
+			"id": i + 1, "ref": "refs/heads/" + p.baseRef, "before": r.before, "after": r.after,
+			"activity_type": r.activity, "actor": r.actor, "timestamp": r.at,
+		})
 	}
 	return list
 }
@@ -214,6 +283,7 @@ func (p *platform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	path := r.URL.Path
+	p.requests = append(p.requests, request{r.Method, path, r.Header.Get("Authorization")})
 	if asset, ok := strings.CutPrefix(path, releaseRoot); ok {
 		tag, name, _ := strings.Cut(asset, "/")
 		if content, ok := p.releases[tag][name]; ok {
@@ -230,6 +300,10 @@ func (p *platform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rest, ok := strings.CutPrefix(path, "/repos/"+repository+"/")
+	if fork, forked := strings.CutPrefix(path, "/repos/"+p.headRepo+"/"); forked && p.headRepo != repository {
+		// A fork answers for its own branches only.
+		rest, ok = "fork/"+fork, fork == "activity"
+	}
 	if !ok || r.Method != http.MethodGet {
 		http.NotFound(w, r)
 		return
@@ -237,6 +311,11 @@ func (p *platform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	pull, issue := "pulls/7", "issues/7"
 	activity, runs := p.pushes()
 	var answer any
+	if status, ok := p.broken[rest]; ok {
+		w.WriteHeader(status)
+		return
+	}
+	ref := r.URL.Query().Get("ref")
 	switch {
 	case rest == pull:
 		answer = p.pullRequest()
@@ -251,8 +330,25 @@ func (p *platform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer = p.events(false)
 	case rest == issue+"/timeline":
 		answer = p.events(true)
-	case rest == "activity":
+	case rest == "branches/"+p.baseRef:
+		answer = map[string]any{"name": p.baseRef, "protected": true, "commit": map[string]any{"sha": p.baseSHA}}
+		if p.protection != nil {
+			answer = p.protection
+		}
+	case rest == "activity" && ref == "refs/heads/"+p.baseRef:
+		answer = p.baseActivity()
+	case rest == "activity" && p.headRepo == repository, rest == "fork/activity":
 		answer = activity
+	case rest == "activity":
+		answer = []map[string]any{}
+	case strings.HasPrefix(rest, "compare/"):
+		before, _, _ := strings.Cut(strings.TrimPrefix(rest, "compare/"), "...")
+		mergeBase, known := p.mergeBases[before]
+		if !known {
+			http.NotFound(w, r)
+			return
+		}
+		answer = map[string]any{"merge_base_commit": map[string]any{"sha": mergeBase}}
 	case rest == "actions/runs":
 		answer = map[string]any{"total_count": len(runs), "workflow_runs": runs}
 	case strings.HasPrefix(rest, "collaborators/") && strings.HasSuffix(rest, "/permission"):
@@ -265,6 +361,28 @@ func (p *platform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 		return
+	}
+	if change, ok := p.tamper[rest]; ok {
+		answer = change(answer)
+	}
+	if list, ok := answer.([]map[string]any); ok && p.pageSize > 0 {
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		page = max(page, 1)
+		if page == p.brokenPage {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		from, to := min((page-1)*p.pageSize, len(list)), min(page*p.pageSize, len(list))
+		if to < len(list) {
+			host := p.server.URL
+			if p.nextAt != "" {
+				host = p.nextAt
+			}
+			query := r.URL.Query()
+			query.Set("page", strconv.Itoa(page+1))
+			w.Header().Set("Link", "<"+host+path+"?"+query.Encode()+`>; rel="next"`)
+		}
+		answer = list[from:to]
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(answer)

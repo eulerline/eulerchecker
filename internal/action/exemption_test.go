@@ -1,4 +1,4 @@
-package pipeline_test
+package action_test
 
 // REQ-12: an exemption counts only when a maintainer who is not an author of
 // the change marked it, and only for the head and base it was set on. Who did

@@ -1,4 +1,4 @@
-package pipeline_test
+package action_test
 
 // REQ-11: a change request shows one check, and it follows the verdict.
 
