@@ -451,7 +451,7 @@ none
 #### Routing
 implementer
 
-### [New] STORY-5: Run as a check on a change request
+### [Deployed] STORY-5: Run as a check on a change request
 
 #### Satisfies
 - REQ-10
