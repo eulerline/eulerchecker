@@ -97,11 +97,13 @@ fail() {
 
 # ask reads one answer of the platform into a file, and its headers beside it.
 # The rest of its arguments are curl's. The token is not put on a command line.
+# As for the download, curl reads no settings file, which could send the request
+# and the token elsewhere: -q has to come first. -K - still reads the header.
 ask() {
 	answer=$1
 	shift
 	printf 'header = "Authorization: Bearer %s"\n' "$token" |
-		curl -K - -fsS --proto "=${GITHUB_API_URL%%:*}" --retry 2 --max-time 60 \
+		curl -q -K - -fsS --proto "=${GITHUB_API_URL%%:*}" --retry 2 --max-time 60 \
 			-H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
 			-D "$work/headers" -o "$answer" "$@"
 }
