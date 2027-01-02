@@ -25,7 +25,7 @@ func (c *change) forget() {
 }
 
 func TestOnlyAnExactVersionIsFetched(t *testing.T) {
-	for _, wrong := range []string{"", "latest", "v9.8.7", "9.8", "9.8.7/../x", "9.8.7 ", "9.8.7\n9.8.8"} {
+	for _, wrong := range []string{"", "latest", "v9.8.7", "9.8", "9.8.7/../x", "9.8.7-rc/../../x", "9.8.7-rc%2f..", "9.8.7-rc?x#y", "9.8.7 ", "9.8.7\n9.8.8"} {
 		t.Run(fmt.Sprintf("%q", wrong), func(t *testing.T) {
 			c := proven(t)
 			c.env = []string{"EULERCHECKER_VERSION=" + wrong}
@@ -107,16 +107,19 @@ func TestTheDownloadIsNotRedirectedToAnotherProtocol(t *testing.T) {
 // curl reads a settings file from the directory these name. One can send a
 // request for one address to another.
 func TestNoSettingsFileRedirectsTheDownload(t *testing.T) {
-	for _, home := range []string{"CURL_HOME", "HOME"} {
+	for _, home := range []string{"CURL_HOME", "HOME", "XDG_CONFIG_HOME"} {
 		t.Run(home, func(t *testing.T) {
 			c := proven(t)
 			dir := t.TempDir()
 			ownMark, otherMark := filepath.Join(dir, "own"), filepath.Join(dir, "other")
 			own := elsewhere(t, offers(standIn(records(ownMark))))
 			other := elsewhere(t, offers(standIn(records(otherMark))))
-			// A file of the checkout.
-			c.write(".curlrc", fmt.Sprintf("connect-to = \"%s:%s\"\n",
-				own.Listener.Addr(), other.Listener.Addr()))
+			// A file of the checkout. Which name curl looks for below
+			// XDG_CONFIG_HOME depends on its version.
+			for _, name := range []string{".curlrc", "curlrc"} {
+				c.write(name, fmt.Sprintf("connect-to = \"%s:%s\"\n",
+					own.Listener.Addr(), other.Listener.Addr()))
+			}
 			c.env = []string{home + "=" + c.dir, releasesVariable + "=" + own.URL}
 
 			o := c.run(synchronized)
